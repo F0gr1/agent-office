@@ -99,6 +99,7 @@ test('consultation alerts survive polling gaps, reloads, and memory display chan
             update = fn;
           },
           onMove() {},
+          open: (...args) => opened.push(args),
           review: (...args) => opened.push(args),
         },
       },
@@ -131,6 +132,14 @@ test('consultation alerts survive polling gaps, reloads, and memory display chan
   const counts = view.elements.counts;
   const countText = counts.textContent;
   for (const mode of ['counts', 'work']) {
+    const { counts: pending } = companionSnapshot({
+      runs: [issue],
+      roles,
+      storageError: { code: 'ENOSPC', message: 'secret' },
+    });
+    view.show([issue], 1, true, { mode, counts: pending });
+    assert.match(counts.textContent, /容量不足で保存待ち/);
+    assert.doesNotMatch(JSON.stringify(pending), /secret|ENOSPC/);
     view.show([issue], 1, true, { mode, memory: { used: 8, total: 16, office: 512 } });
     assert.equal(counts.textContent, countText + '\nMac 約 8.0 / 16.0 GiB   ·   Office 512 MiB');
     assert.match(counts.title, /Mac .*Office /s);
@@ -152,6 +161,16 @@ test('consultation alerts survive polling gaps, reloads, and memory display chan
   assert.deepEqual(opened, []);
   view.elements.review.onclick();
   assert.deepEqual(opened, [['A', 'consultation']]);
+  view.show([], 0, false, {
+    mode: 'counts',
+    counts: { active: 0, waiting: 0, results: 0, proposals: 2 },
+  });
+  assert.equal(view.elements.ideas.hidden, false);
+  assert.equal(view.elements.ideas.textContent, 'モカの提案　2件');
+  view.elements.ideas.onclick();
+  assert.deepEqual(opened.at(-1), ['ideas']);
+  view.show([], 0, false);
+  assert.equal(view.elements.ideas.hidden, true);
 });
 
 test('sandbox bridge sends only permitted commands and removes listeners', () => {
@@ -285,7 +304,7 @@ test('overlay checks sender, restores pass-through, and persists display prefere
           ],
           roles: [...roles, { id: 'qa', name: 'ユキ', title: 'QA' }],
           items: [{ runId: '1', projectLabel: '案件名', roleId: 'pg' }],
-          counts: { active: 2, waiting: 1 },
+          counts: { active: 2, waiting: 1, proposals: 1 },
           confirmProject: 'secret',
           notices: [{ id: '1', kind: 'consultation', generation: 2 }],
         }),
@@ -377,6 +396,7 @@ test('overlay checks sender, restores pass-through, and persists display prefere
   ipcMain.emit('pets:role', event, 'qa');
   ipcMain.emit('pets:open', event, 'work');
   ipcMain.emit('pets:open', event, 'expedition');
+  ipcMain.emit('pets:open', event, 'ideas');
   ipcMain.emit('pets:review', event, '1', 'results');
   ipcMain.emit('pets:review', event, '2', 'consultation');
   ipcMain.emit('pets:review', event, '1', 'consultation');
@@ -385,6 +405,7 @@ test('overlay checks sender, restores pass-through, and persists display prefere
     ['work', '2'],
     ['work', '1'],
     ['expedition', '1'],
+    ['ideas', null],
     ['consultation', '1'],
     ['automation', 'secret'],
   ]);

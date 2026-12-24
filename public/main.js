@@ -13,6 +13,8 @@ import { petNavigation } from './pet-navigation.js';
 import { mountSettings } from './settings.js';
 import { mountHandoffs } from './handoffs.js';
 import { mountExpedition } from './expedition.js';
+import { mountSuggestions } from './suggestions.js';
+import { mountMachines } from './machines.js';
 import { speechFor } from './speech.js';
 import { escalationView } from './escalation.js';
 import { workflowView, resultEntries } from './workflow.js';
@@ -415,6 +417,7 @@ async function loadProjects() {
       new Option('別のフォルダを指定', '__custom'),
     ];
     ui.project.replaceChildren(...options);
+    machines.setProjects(projects);
     ui.project.value = options.some((option) => option.value === selectedId && !option.disabled)
       ? selectedId
       : '';
@@ -1613,6 +1616,10 @@ function renderActivity() {
 }
 
 function render() {
+  const warning = $('storage-warning');
+  const message = state.storageError?.message || '';
+  if (warning.textContent !== message) warning.textContent = message;
+  warning.hidden = !message;
   $('mode-explainer').textContent =
     '各担当のAI・モデル・追加指示は設定画面で変更できます。モード自動調整が有効なCodex担当のみ、選択した進め方に合わせて調整します。';
 
@@ -2194,6 +2201,7 @@ ui.cancel.addEventListener('click', async () => {
 
 function canContinue(run) {
   return (
+    !state.storageError &&
     connected &&
     state.runtime?.available !== false &&
     state.capabilities?.continuation === true &&
@@ -2415,6 +2423,8 @@ const renderHandoffs = mountHandoffs($('handoffs'), {
   avatars,
   selectTask: (id) => experience?.selectTalkTask(id),
 });
+const refreshSuggestions = mountSuggestions(mutate);
+const machines = mountMachines(mutate);
 const refreshExpedition = mountExpedition({
   mutate,
   busy: () => !!state.activeRunId,
@@ -2497,6 +2507,7 @@ document.addEventListener('visibilitychange', () => {
     render();
     void loadState();
     void refreshExpedition();
+    void refreshSuggestions();
   }
 });
 const openConfirmations = mountSettings({
@@ -2508,8 +2519,12 @@ const openConfirmations = mountSettings({
 });
 experience = createExperience({
   pageChanged(page) {
+    machines.setVisible(page === 'office');
     if (page === 'expedition') void refreshExpedition();
-    if (page === 'office') renderHandoffs(selectedRun(), connected);
+    if (page === 'office') {
+      renderHandoffs(selectedRun(), connected);
+      void refreshSuggestions();
+    }
   },
   run: selectedRun,
   roles: () => roleOrder.map(role),

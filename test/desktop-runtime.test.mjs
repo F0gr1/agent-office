@@ -29,6 +29,31 @@ test('desktop reuses compatible Office without starting or terminating another o
   assert.equal(launches, 0);
   assert.equal(await handle.stop({ force: true }), false);
 });
+test('未保存の記録がある間は作業終了後も通常の終了を保留する', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'office-desktop-pending-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const port = await unusedPort();
+  let pending = true;
+  const handle = await ensureServer({
+    root,
+    nodePath: process.execPath,
+    port,
+    dataDir: dir,
+    entry: 'desktop-server.cjs',
+    interval: 20,
+    fetcher: async (url, options) => {
+      const state = await (await fetch(url, options)).json();
+      if (pending) state.storageError = { code: 'ENOSPC' };
+      return response(state);
+    },
+  });
+  t.after(() => handle.stop({ force: true }));
+  await assert.rejects(handle.stop(), { code: 'OFFICE_UNSAVED' });
+  assert.equal((await fetch(handle.origin + '/api/state')).status, 200);
+  pending = false;
+  await handle.stop();
+  await assert.rejects(fetch(handle.origin + '/api/state'));
+});
 test('occupied incompatible port is never treated as an invitation to replace the service', async () => {
   let launches = 0;
   await assert.rejects(

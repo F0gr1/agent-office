@@ -28,6 +28,7 @@
     instructed: '方針決定',
   };
   const actions = {
+    investigate: '提案を調査（読み取り専用）',
     ask: '追加質問（読み取り専用）',
     answer: 'モカに回答',
     revise: '修正を依頼',
@@ -97,7 +98,11 @@
       current.target.runId || current.target.id,
       current.target.consultationId,
       action.value,
-      action.value === 'start' ? [destination.value, current.target.revision] : null,
+      action.value === 'start'
+        ? [destination.value, current.target.revision]
+        : action.value === 'investigate'
+          ? current.target.revision
+          : null,
     ]);
     draft.placeholder =
       action.value === 'revise' || (action.value === 'answer' && current.revision)
@@ -111,7 +116,10 @@
               : current.progress === '受付への確認依頼'
                 ? '受付で確認できた結果や、未確認の点を入力'
                 : '上の質問への回答を入力。回答例は編集できます';
-    draft.value = drafts.get(key) ?? current.title ?? '';
+    draft.value =
+      drafts.get(key) ??
+      (action.value === 'investigate' ? current.instruction : current.title) ??
+      '';
     editDraft();
     feedback(
       current.blocked ||
@@ -179,7 +187,21 @@
         add(card, 'strong', question ? '回答' : '担当報告').className = 'record-label';
         rich(card, t.content || t.summary);
       }
+      if (t.notes?.length) {
+        add(card, 'strong', '要約・指摘').className = 'record-label';
+        rich(card, t.notes.join('\n\n'));
+      }
     }
+    if (
+      data.recordedError &&
+      !data.tasks.some(
+        (t) =>
+          t.content === data.recordedError ||
+          t.summary === data.recordedError ||
+          t.notes?.includes(data.recordedError),
+      )
+    )
+      details('実行エラー', data.recordedError).open = true;
   }
   function renderRun(data) {
     current = data;
@@ -398,9 +420,20 @@
   async function renderProposal(p, seq) {
     const target = { id: p.id, revision: p.revision };
     current = { ...p, target, original: p.title };
-    add(report, 'h2', 'モカの提案 · 探検隊');
-    add(report, 'p', p.title);
+    if (p.evidence) {
+      add(report, 'small', p.label + '　·　優先度 ' + p.priority + '　·　Officeの履歴から');
+      add(report, 'h2', p.title);
+    } else {
+      add(report, 'h2', 'モカの提案 · 探検隊');
+      add(report, 'p', p.title);
+    }
     add(report, 'p', p.reason);
+    if (p.evidence) {
+      const sources = details('根拠の履歴 ' + p.evidence.length + '件');
+      for (const entry of p.evidence)
+        add(sources, 'button', time(entry.at) + ' · #' + entry.id.slice(0, 8)).onclick = () =>
+          open('records', entry.id);
+    }
     const button = add(report, 'button', p.deferred ? '提案に戻す' : 'あとで確認');
     button.onclick = async () => {
       button.disabled = true;
@@ -411,6 +444,10 @@
         if (seq === sequence) feedback(e.message);
       }
     };
+    if (p.evidence) {
+      compose(['investigate']);
+      return;
+    }
     const projects = await api.projects();
     if (seq !== sequence) return;
     destination.hidden = false;
@@ -509,8 +546,19 @@
         filters.hidden = false;
         add(filters, 'small', list.runs.length + '件 · 読み取り専用');
       } else if (tab === 'ideas') {
+        if (list.unreadable) {
+          add(filters, 'small', '一部の履歴を読み込めませんでした。');
+          filters.hidden = false;
+        }
         for (const p of proposals)
-          picker.add(new Option((p.deferred ? '保留 · ' : '提案 · ') + p.title, p.id));
+          picker.add(
+            new Option(
+              (p.deferred ? '保留 · ' : '') +
+                (p.priority ? '優先度 ' + p.priority + ' · ' + p.label + ' · ' : '探検隊 · ') +
+                p.title,
+              p.id,
+            ),
+          );
       } else {
         const rows = list.runs.filter((r) => !role || r.roles.includes(role));
         const rank = (r) =>
@@ -595,7 +643,7 @@
       action: action.value,
       target: current.target,
       instruction: draft.value.trim(),
-      readOnly: current.kind === 'question',
+      readOnly: current.kind === 'question' || action.value === 'investigate',
       ...(action.value === 'start' ? { projectId: destination.value } : {}),
     };
   }
@@ -610,8 +658,12 @@
     review = payload();
     $('confirmation').textContent = [
       current.label || destination.selectedOptions[0]?.textContent || '個別案件',
-      current.target.runId || current.target.id,
-      actionLabel(action.value) + (review.readOnly ? ' · 読み取り専用' : ''),
+      action.value === 'investigate'
+        ? '履歴の集計と日時を添付（原文は送信しません）'
+        : current.target.runId || current.target.id,
+      actionLabel(action.value) +
+        (review.readOnly && action.value !== 'investigate' ? ' · 読み取り専用' : ''),
+      ...(action.value === 'investigate' ? ['根拠　' + current.reason] : []),
       ...(current.consultation?.explicit ? ['質問　' + current.consultation.question] : []),
       '元の内容　' + current.original,
       '送信内容　' + review.instruction,
@@ -685,7 +737,7 @@
   api.onSelect(({ target, id }) =>
     target === 'list'
       ? open('history', null, id)
-      : ['new', 'close'].includes(target)
+      : ['new', 'close', 'ideas'].includes(target)
         ? open(target)
         : open('history', id),
   );

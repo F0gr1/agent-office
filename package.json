@@ -9,6 +9,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "build": "node scripts/build.mjs",
+    "peer:build": "node scripts/package-peer.mjs",
     "prestart": "npm run build",
     "predesktop": "npm run build",
     "desktop": "electron desktop/main.cjs",

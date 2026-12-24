@@ -13,6 +13,8 @@ let needsReview = false;
 const card = document.getElementById('review-card');
 const counts = document.getElementById('counts');
 counts.onclick = () => bridge.open('list');
+const ideas = document.getElementById('ideas');
+ideas.onclick = () => bridge.open('ideas');
 const ongoing = document.getElementById('ongoing');
 ongoing.onclick = () => {
   const item = recent?.items?.find((i) => i.status === 'running');
@@ -312,6 +314,8 @@ function alerts(data) {
   timesReview.hidden = !online || !data.counts?.times;
   if (!timesReview.hidden) timesReview.textContent = 'Slack投稿の確認　' + data.counts.times + '件';
   counts.hidden = !online || !data.counts;
+  ideas.hidden = !online || !data.counts?.proposals;
+  if (!ideas.hidden) ideas.textContent = 'モカの提案　' + data.counts.proposals + '件';
   counts.title = '履歴と質問を開く';
   if (!counts.hidden) {
     const c = data.counts;
@@ -328,8 +332,11 @@ function alerts(data) {
       ' · 進行中 ' +
       c.active +
       ' · 成果 ' +
-      c.results +
-      (c.proposals ? ' · モカの提案 ' + c.proposals : '');
+      c.results;
+    if (c.storagePending) {
+      counts.textContent = '容量不足で保存待ち · 空きを確保してください\n' + counts.textContent;
+      counts.title = 'Officeを開いたまま空き容量を確保すると、自動で保存を再試行します。';
+    }
     const m = data.memory;
     if (m) {
       counts.textContent +=

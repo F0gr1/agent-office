@@ -160,6 +160,7 @@ function createCompanions({ origin, office, open, refresh, closeDetails = () => 
   });
   listen('open', 1, (target) => {
     if (target === 'times' && state.online && state.counts?.times) return open('times', null);
+    if (target === 'ideas' && state.online && state.counts?.proposals) return open('ideas', null);
     if (target === 'list') return open('list', null);
     if (['new', 'work', 'office', 'expedition'].includes(target))
       open(target, state.run?.id ?? null);

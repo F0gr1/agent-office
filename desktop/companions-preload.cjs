@@ -16,7 +16,7 @@ contextBridge.exposeInMainWorld('pets', {
   },
   open(target, role) {
     if (target === 'work' && typeof role === 'string') return ipcRenderer.send('pets:role', role);
-    if (['new', 'work', 'office', 'expedition', 'list', 'times'].includes(target))
+    if (['new', 'work', 'office', 'expedition', 'list', 'times', 'ideas'].includes(target))
       ipcRenderer.send('pets:open', target);
   },
   review: (id, kind) => ipcRenderer.send('pets:review', id, kind),

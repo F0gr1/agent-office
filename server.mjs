@@ -12,6 +12,8 @@ import {
 } from './lib/desk.mjs';
 import { officeSettings, fixedCommander, refreshCodexCatalog } from './lib/model-selection.mjs';
 import { companionSnapshot } from './lib/companion-snapshot.mjs';
+import { SuggestionFeed } from './lib/suggestion-feed.mjs';
+import { MachinePool } from './lib/machines.mjs';
 import http from 'node:http';
 import { ProjectAutomation, persistedRun } from './lib/project-automation.mjs';
 import { notionClient, takeNotionToken } from './lib/notion-automation.mjs';
@@ -78,11 +80,12 @@ function runtimeSummary() {
   };
 }
 const runner = providerRunner();
+const machines = new MachinePool({ dataDir, projects });
 const office = new Office({
   dataDir,
   workspaceRoot,
   runtime: runtimeSummary(),
-  runner,
+  runner: (options) => machines.run(options, runner),
   getSettings: () => officeSettings(settingsStore.get()),
   commanderPolicy: fixedCommander,
   refreshCatalog: refreshCodexCatalog,
@@ -95,8 +98,16 @@ const expedition = new Expedition({
     const role = office.getSettings().agents.find((agent) => agent.id === 'commander');
     return judgeWithCommander(runner, role, rows, signal, slackDraft);
   },
-  officeBusy: () => office.controllers.size > 0 || !!office.state().activeRunId,
+  officeBusy: () =>
+    !!office.storageError || office.controllers.size > 0 || !!office.state().activeRunId,
 });
+
+const suggestions = new SuggestionFeed(office, expedition);
+let notifyCompletion;
+office.onRunSaved = (run) => {
+  suggestions.record(run);
+  notifyCompletion?.(run);
+};
 
 function json(res, status, body) {
   res.writeHead(status, {
@@ -176,7 +187,9 @@ function acceptRun(body, slackIntake, automationIntake) {
       ? receiptFor(body, office.receipts)
       : null;
   if (receipt?.id) return [200, { id: receipt.id }];
-  if (body.action !== undefined) body = deskSubmission(body, office, expedition);
+  const investigate = body.action === 'investigate';
+  if (investigate) body = suggestions.question(body);
+  else if (body.action !== undefined) body = deskSubmission(body, office, expedition);
   let candidate;
   if (body.candidateId !== undefined) {
     if (body.kind !== 'ordinary' || body.continueFromRunId !== undefined)
@@ -259,6 +272,8 @@ function acceptRun(body, slackIntake, automationIntake) {
     return [202, { id: run.id }];
   }
   const selection = resolveProjectInput(body, projects());
+  if (investigate && selection.workspace !== body.workspace)
+    throw new RequestError(409, '提案の対象フォルダが変わりました。履歴を確認してください。');
   if (body.kind !== undefined && !['ordinary', 'project-setup', 'question'].includes(body.kind))
     throw new InputError('依頼の種類を選び直してください');
   const mode = resolveMode(body.mode);
@@ -266,6 +281,8 @@ function acceptRun(body, slackIntake, automationIntake) {
     receipt,
     kind: body.kind,
     candidateId: candidate?.id,
+    suggestionKey: investigate ? body.suggestionKey : undefined,
+    suggestionEvidence: investigate ? body.suggestionEvidence : undefined,
     slackIntake,
     automationIntake,
     questionRunId: body.questionRunId,
@@ -303,7 +320,12 @@ function registeredProject(id) {
   return { ...selected, registeredPath: selected.path, available: false };
 }
 const officeBusy = () =>
-  Boolean(expedition.controller || office.controllers.size || office.state().activeRunId);
+  Boolean(
+    office.storageError ||
+      expedition.controller ||
+      office.controllers.size ||
+      office.state().activeRunId,
+  );
 const automation = new ProjectAutomation({
   dataDir,
   notion,
@@ -362,7 +384,7 @@ function connectSlack() {
       });
     },
   });
-  if (config.times) office.onRunSaved = (run) => receiver.notifyCompletion(run);
+  if (config.times) notifyCompletion = (run) => receiver.notifyCompletion(run);
   else automation.slack = receiver;
   const socket = new SlackSocket({ config, api, receiver });
   void socket.connect();
@@ -422,11 +444,13 @@ const server = http.createServer(async (req, res) => {
         const state = office.state();
         // The transparent desktop only needs who's present, never the work itself.
         if (url.searchParams.get('view') === 'companions') {
+          await suggestions.ready;
           const snapshot = companionSnapshot(
             state,
             Boolean(expedition.controller),
             automation,
-            proposals(expedition, state.runs).filter((p) => !p.deferred).length,
+            [...proposals(expedition, state.runs), ...suggestions.list()].filter((p) => !p.deferred)
+              .length,
           );
           const pendingTimes = slack?.receiver.reviews()?.pending.length;
           if (pendingTimes) snapshot.counts.times = pendingTimes;
@@ -461,22 +485,33 @@ const server = http.createServer(async (req, res) => {
       req,
       ['/api/runs', '/api/questions'].includes(url.pathname) ? 18 * 1024 * 1024 : 750000,
     );
+    if (url.pathname === '/api/machines/status') return json(res, 200, await machines.status());
+    if (url.pathname === '/api/machines/check') return json(res, 200, await machines.status(true));
+    if (url.pathname === '/api/machines/config') return json(res, 200, await machines.save(body));
     if (url.pathname === '/api/times') {
       if (!body || !slack?.receiver.decide(body))
         throw new RequestError(409, '確認状況が変わりました。最新の一覧をご確認ください。');
       return json(res, 200, slack.receiver.reviews());
     }
-    if (url.pathname === '/api/desk/list')
-      return json(
-        res,
-        200,
-        body?.history === true ? await deskRecords(office, body) : deskList(office, expedition),
+    if (url.pathname === '/api/desk/list') {
+      if (body?.history === true) return json(res, 200, await deskRecords(office, body));
+      await suggestions.ready;
+      const list = body?.ideasOnly ? { proposals: [] } : deskList(office, expedition);
+      list.proposals = [...suggestions.list(), ...list.proposals].sort(
+        (a, b) => Number(a.deferred) - Number(b.deferred),
       );
+      return json(res, 200, { ...list, unreadable: suggestions.unreadable });
+    }
     if (url.pathname === '/api/desk/receipt') {
       return json(res, 200, settleReceipt(office, body.requestId));
     }
-    if (url.pathname === '/api/desk/defer')
+    if (url.pathname === '/api/desk/defer') {
+      if (String(body?.target?.id).startsWith('work-')) {
+        await suggestions.ready;
+        return json(res, 200, suggestions.defer(body.target));
+      }
       return json(res, 200, deferProposal(office, expedition, body.target));
+    }
     if (['/api/desk/detail', '/api/desk/artifact'].includes(url.pathname)) {
       const live = office.runs.find((r) => r.id === body.runId);
       const run = live || (/^[a-f0-9-]{36}$/i.test(body.runId) && persistedRun(office, body.runId));
@@ -525,6 +560,7 @@ const server = http.createServer(async (req, res) => {
       try {
         settings = settingsStore.save(officeSettings(body));
       } catch (error) {
+        if (['ENOSPC', 'EDQUOT'].includes(error.code)) throw error;
         return json(res, 400, { error: error.message });
       }
       office.persist();
@@ -540,6 +576,10 @@ const server = http.createServer(async (req, res) => {
       if (!body || typeof body !== 'object' || Array.isArray(body))
         throw new InputError('質問の形式が不正です');
       if (body.action !== undefined) {
+        if (body.action === 'investigate') {
+          await suggestions.ready;
+          return startRun(body, res);
+        }
         if (
           body.action !== 'ask' &&
           !(
@@ -561,7 +601,10 @@ const server = http.createServer(async (req, res) => {
         throw new InputError('質問の受付です');
       return startRun({ ...body, kind: 'question' }, res);
     }
-    if (url.pathname === '/api/runs') return startRun(body, res);
+    if (url.pathname === '/api/runs') {
+      if (body?.action === 'investigate') throw new InputError('提案からの調査は読み取り専用です');
+      return startRun(body, res);
+    }
     if (url.pathname === '/api/attachments/preview') {
       const run = office.runs.find((item) => item.id === body.runId);
       const attachment = run?.attachments?.find((item) => item.id === body.attachmentId);
@@ -589,6 +632,10 @@ const server = http.createServer(async (req, res) => {
     }
     return json(res, 405, { error: '未対応の操作です' });
   } catch (error) {
+    if (['ENOSPC', 'EDQUOT'].includes(error.code))
+      return json(res, 507, {
+        error: '保存先の空き容量が不足しています。容量を確保してから保存状況を確認してください。',
+      });
     const status =
       error instanceof RequestError ||
       error instanceof ContinuationError ||
@@ -596,7 +643,7 @@ const server = http.createServer(async (req, res) => {
         ? error.status
         : error instanceof InputError
           ? 400
-          : Number.isInteger(error.status) && [400, 404, 409, 413].includes(error.status)
+          : Number.isInteger(error.status) && [400, 404, 409, 413, 507].includes(error.status)
             ? error.status
             : 500;
     json(res, status, { error: error.message });
@@ -624,6 +671,7 @@ function shutdown() {
   expedition.close();
   aiReaderService.shutdown();
   for (const id of office.controllers.keys()) office.cancel(id);
+  if (office.storageError) office.persist();
   server.close();
   void hostServices.close();
   setTimeout(() => process.exit(0), 3000).unref();

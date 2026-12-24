@@ -50,6 +50,35 @@ const office = (runs) => ({
   busy: () => false,
   state: () => ({ blockedContinuationIds: [] }),
 });
+test('容量不足で未受理を確定できないときは保存されるまで507を返す', () => {
+  const id = crypto.randomUUID();
+  const accepted = crypto.randomUUID();
+  const o = {
+    receipts: { [accepted]: { id: 'accepted' } },
+    persist() {
+      this.storageError = { message: '保存待ち' };
+    },
+  };
+  assert.throws(() => settleReceipt(o, id), { status: 507 });
+  assert.throws(() => settleReceipt(o, id), { status: 507 });
+  assert.deepEqual(settleReceipt(o, accepted), { id: 'accepted' });
+  o.storageError = null;
+  assert.deepEqual(settleReceipt(o, id), { id: null });
+  assert.throws(() => receiptFor({ requestId: id }, o.receipts), { status: 409 });
+});
+
+test('根拠の履歴に担当の要約、指摘、実行エラーも残す', () => {
+  const item = run('history');
+  item.error = '接続タイムアウト';
+  item.tasks[0].result = {
+    content: '詳細を確認しました。',
+    summary: 'PR #2 は PR #1 待ち',
+    issues: ['依存あり', '依存あり'],
+  };
+  const detail = deskDetail(item, office([item]));
+  assert.equal(detail.recordedError, item.error);
+  assert.deepEqual(detail.tasks[0].notes, ['PR #2 は PR #1 待ち', '依存あり']);
+});
 test('parallel work uses only fixed topics, keeps run ids and prioritizes older consultations', () => {
   const a = run('A'),
     b = run('B');
@@ -140,7 +169,7 @@ test('structured question, history, rights, and a cancelled late delivery surviv
   assert.throws(() => receiptFor({ requestId: late }, restored.receipts));
 });
 
-function ui() {
+function ui(proposals = []) {
   const elements = new Map(),
     data = new Map(),
     sent = [];
@@ -194,7 +223,7 @@ function ui() {
     },
     desk: async (op, input) => {
       if (op === 'list')
-        return { runs: order.map((id) => ({ id, roles: ['builder'] })), proposals: [] };
+        return { runs: order.map((id) => ({ id, roles: ['builder'] })), proposals };
       if (op === 'detail')
         return input.runId === 'A' && order[0] === 'A'
           ? new Promise((resolve) => {
@@ -234,6 +263,33 @@ function ui() {
     },
   };
 }
+test('提案ボタンから履歴の根拠と下書きを確認しても送信せず、確認後に読み取り専用で調査する', async () => {
+  const proposal = {
+    id: 'work-1',
+    revision: 'a',
+    kind: 'pr',
+    label: 'カフェ',
+    title: 'PR #11',
+    priority: '中',
+    reason: '開発の待ち',
+    evidence: [{ id: 'B', at: new Date().toISOString() }],
+    instruction: '後続作業の状況を確認',
+  };
+  const { get, sent, open } = ui([proposal]);
+  await open({ target: 'ideas' });
+  assert.ok(get('report').find('根拠の履歴 1件'));
+  assert.equal(get('draft').value, proposal.instruction);
+  assert.equal(get('destination').hidden, true);
+  get('confirm').onclick();
+  assert.equal(sent.length, 0);
+  assert.match(get('confirmation').textContent, /読み取り専用/);
+  await get('deliver').onclick({ detail: 1 });
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].action, 'investigate');
+  assert.equal(sent[0].readOnly, true);
+  assert.equal(sent[0].target.revision, 'a');
+});
+
 for (let i = 1; i <= 3; i++)
   test(
     'desk switch, stale response, confirm, close, double click and lost response ' + i,

@@ -4,6 +4,7 @@ import {
   readFileSync,
   writeFileSync,
   renameSync,
+  rmSync,
   lstatSync,
   realpathSync,
   statSync,
@@ -40,6 +41,29 @@ export class AcceptanceError extends Error {
   constructor(status, message) {
     super(message);
     this.status = status;
+  }
+}
+
+function outOfSpace(error) {
+  return error.code === 'ENOSPC' || error.code === 'EDQUOT';
+}
+
+function removeStaged(path, recursive = false) {
+  try {
+    rmSync(path, { force: true, recursive });
+  } catch (error) {
+    console.error('Officeの一時データを削除できませんでした。', error.code);
+  }
+}
+
+function writeSnapshot(file, data) {
+  const temporary = file + '.tmp';
+  try {
+    writeFileSync(temporary, JSON.stringify(data, null, 2), { mode: 0o600 });
+    renameSync(temporary, file);
+  } catch (error) {
+    removeStaged(temporary);
+    throw error;
   }
 }
 
@@ -123,10 +147,11 @@ export class Office {
     this.refreshCatalog = refreshCatalog;
     this.listeners = new Set();
     this.controllers = new Map();
+    this.pendingSaves = new Set();
+    this.storageError = null;
     this.workspaceSnapshots = new WeakMap();
     this.runs = [];
     this.receipts = {};
-    mkdirSync(dataDir, { recursive: true });
     const file = join(dataDir, 'state.json');
     if (existsSync(file)) {
       const stored = JSON.parse(readFileSync(file, 'utf8'));
@@ -170,7 +195,11 @@ export class Office {
     this.persist();
   }
   busy(run) {
-    return this.controllers.has(run.id) || ['running', 'queued'].includes(run.status);
+    return (
+      this.controllers.has(run.id) ||
+      this.pendingSaves.has(run) ||
+      ['running', 'queued'].includes(run.status)
+    );
   }
   state() {
     const busy = this.runs.filter((run) => this.busy(run));
@@ -183,6 +212,7 @@ export class Office {
       return identity;
     };
     return {
+      storageError: this.storageError,
       runs: this.runs,
       blockedContinuationIds: this.runs
         .filter((run) =>
@@ -207,17 +237,56 @@ export class Office {
       workspaceRoot: this.workspaceRoot,
     };
   }
-  persist() {
-    const file = join(this.dataDir, 'state.json');
-    writeFileSync(
-      file + '.tmp',
-      JSON.stringify({ runs: this.runs, receipts: this.receipts }, null, 2),
-      { mode: 0o600 },
-    );
-    renameSync(file + '.tmp', file);
+  notify() {
     for (const fn of this.listeners) fn(this.state());
   }
-  event(run, role, type, message, taskId = null) {
+  storageFailure(error) {
+    if (!outOfSpace(error)) throw error;
+    if (this.storageError?.code !== error.code) {
+      this.storageError = {
+        code: error.code,
+        message:
+          '空き容量不足で作業履歴を保存できていません。Officeを閉じずに空き容量を確保してください。5秒ごとに保存を再試行します。',
+      };
+      console.error(this.storageError.message, error.code);
+    }
+    this.retryTimer ??= setTimeout(() => {
+      this.retryTimer = null;
+      this.persist();
+    }, 5000).unref();
+    this.notify();
+  }
+  persist(rollback) {
+    const newArchives = [];
+    try {
+      if (!existsSync(this.dataDir)) mkdirSync(this.dataDir, { recursive: true });
+      // Archive from a copy so a failed write cannot evict a run from the live history.
+      const runs =
+        this.runs.length > 30 ? this.trimHistory([...this.runs], newArchives) : this.runs;
+      writeSnapshot(join(this.dataDir, 'state.json'), { runs, receipts: this.receipts });
+      this.runs = runs;
+    } catch (error) {
+      for (const file of newArchives) removeStaged(file);
+      rollback?.();
+      this.storageFailure(error);
+      return false;
+    }
+    clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+    this.storageError = null;
+    for (const run of this.pendingSaves) {
+      this.pendingSaves.delete(run);
+      delete run.promise;
+      try {
+        this.onRunSaved?.(run);
+      } catch {
+        console.error('Timesへの完了通知を保存できませんでした。');
+      }
+    }
+    this.notify();
+    return true;
+  }
+  recordEvent(run, role, type, message, taskId = null) {
     run.updatedAt = new Date().toISOString();
     run.events.push({ at: run.updatedAt, role, type, message, taskId });
     if (taskId) {
@@ -228,7 +297,11 @@ export class Office {
       }
     }
     run.events = run.events.slice(-400);
-    this.persist();
+  }
+  event(run, role, type, message, taskId = null) {
+    this.recordEvent(run, role, type, message, taskId);
+    if (this.storageError) this.notify();
+    else this.persist();
   }
   start({
     receipt,
@@ -243,10 +316,14 @@ export class Office {
     attachments,
     modelSelection,
     candidateId,
+    suggestionKey,
+    suggestionEvidence,
     questionRunId,
     slackIntake,
     automationIntake,
   }) {
+    if (this.storageError && !this.persist())
+      throw new AcceptanceError(507, this.storageError.message);
     let continuation = null;
     let preparationBaseline;
     if (continueFromRunId !== undefined) {
@@ -274,6 +351,8 @@ export class Office {
         throw new ContinuationError(400, '継続時に依頼の種類は変更できません');
       kind = source.kind || 'ordinary';
       preparationBaseline = source.preparationBaseline;
+      suggestionKey = source.suggestionKey;
+      suggestionEvidence = source.suggestionEvidence;
       ({ instruction, workspace, mode, specialists, project } = continuation);
     }
     const checkedRequestContext =
@@ -462,6 +541,8 @@ export class Office {
     const run = {
       kind,
       ...(candidateId ? { candidateId } : {}),
+      ...(suggestionKey ? { suggestionKey } : {}),
+      ...(suggestionEvidence ? { suggestionEvidence } : {}),
       ...(questionContext ? { questionContext } : {}),
       id: automationIntake?.id ?? slackIntake?.id ?? randomUUID(),
       ...(automationIntake ? { automationKey: automationIntake.key } : {}),
@@ -544,44 +625,60 @@ export class Office {
       escalation: null,
       error: null,
     };
-    if (preparationBaseline) run.preparationBaseline = preparationBaseline;
-    if (kind === 'project-setup' && !preparationBaseline) {
-      const file = join(workspace, 'AGENTS.md');
-      try {
-        if (!lstatSync(file).isFile()) throw Error('通常ファイルではありません');
-        const original = readFileSync(file);
-        const backup = join('preparation-backups', run.id, 'AGENTS.md');
-        mkdirSync(join(this.dataDir, 'preparation-backups', run.id), {
-          recursive: true,
-          mode: 0o700,
-        });
-        writeFileSync(join(this.dataDir, backup), original, { flag: 'wx', mode: 0o600 });
-        run.preparationBaseline = {
-          bytes: original.length,
-          sha256: createHash('sha256').update(original).digest('hex'),
-          backup,
-        };
-      } catch (error) {
-        if (error.code !== 'ENOENT')
-          throw new AcceptanceError(
-            400,
-            '既存AGENTS.mdを安全に保存できません。ファイルと権限を確認してください',
-          );
+    const staged = [];
+    const discardInputs = () => staged.forEach((folder) => removeStaged(folder, true));
+    try {
+      if (preparationBaseline) run.preparationBaseline = preparationBaseline;
+      if (kind === 'project-setup' && !preparationBaseline) {
+        const file = join(workspace, 'AGENTS.md');
+        try {
+          if (!lstatSync(file).isFile()) throw Error('通常ファイルではありません');
+          const original = readFileSync(file);
+          const backup = join('preparation-backups', run.id, 'AGENTS.md');
+          const folder = dirname(join(this.dataDir, backup));
+          mkdirSync(dirname(folder), { recursive: true, mode: 0o700 });
+          mkdirSync(folder, { mode: 0o700 });
+          staged.push(folder);
+          writeFileSync(join(this.dataDir, backup), original, { flag: 'wx', mode: 0o600 });
+          run.preparationBaseline = {
+            bytes: original.length,
+            sha256: createHash('sha256').update(original).digest('hex'),
+            backup,
+          };
+        } catch (error) {
+          if (outOfSpace(error)) throw error;
+          if (error.code !== 'ENOENT')
+            throw new AcceptanceError(
+              400,
+              '既存AGENTS.mdを安全に保存できません。ファイルと権限を確認してください',
+            );
+        }
       }
+      run.attachments = saveAttachments(
+        this.dataDir,
+        run.id,
+        attachments,
+        continuation ? this.runs.find((r) => r.id === continueFromRunId)?.attachments || [] : [],
+      );
+      if (attachments?.length) staged.push(join(this.dataDir, 'attachments', run.id));
+    } catch (error) {
+      discardInputs();
+      this.storageFailure(error);
+      throw new AcceptanceError(507, this.storageError.message);
     }
-    run.attachments = saveAttachments(
-      this.dataDir,
-      run.id,
-      attachments,
-      continuation ? this.runs.find((r) => r.id === continueFromRunId)?.attachments || [] : [],
-    );
     const controller = new AbortController();
     this.workspaceSnapshots.set(run, target);
     this.controllers.set(run.id, controller);
     this.runs.unshift(run);
     if (receipt) this.receipts[receipt.requestId] = { id: run.id, hash: receipt.hash };
-    this.trimHistory();
-    this.event(run, 'commander', 'created', '依頼を受け付けました');
+    this.recordEvent(run, 'commander', 'created', '依頼を受け付けました');
+    const saved = this.persist(() => {
+      this.runs.shift();
+      this.controllers.delete(run.id);
+      if (receipt) delete this.receipts[receipt.requestId];
+      discardInputs();
+    });
+    if (!saved) throw new AcceptanceError(507, this.storageError.message);
     run.promise = this.execute(run, chosen, controller).finally(async () => {
       if (this.hostServices) {
         try {
@@ -600,29 +697,27 @@ export class Office {
             '成果の最終確認は通りましたが、共通ログの保存に失敗しました。アプリの保存先を確認してください。',
           );
       }
-      delete run.promise;
+      // Keep the in-memory finalization marker for Slack until the terminal state is durable.
+      Object.defineProperty(run, 'promise', { enumerable: false });
       this.controllers.delete(run.id);
-      this.trimHistory();
+      this.pendingSaves.add(run);
       this.persist();
-      try {
-        this.onRunSaved?.(run);
-      } catch {
-        console.error('Timesへの完了通知を保存できませんでした。');
-      }
     });
     return run;
   }
-  trimHistory() {
-    while (this.runs.length > 30) {
-      const index = this.runs.findLastIndex((run) => !this.busy(run));
-      if (index < 0) return;
-      const old = this.runs[index];
+  trimHistory(runs, newArchives) {
+    while (runs.length > 30) {
+      const index = runs.findLastIndex((run) => !this.busy(run) || this.pendingSaves.has(run));
+      if (index < 0) break;
+      const old = runs[index];
       mkdirSync(join(this.dataDir, 'archive'), { recursive: true });
-      writeFileSync(join(this.dataDir, 'archive', old.id + '.json'), JSON.stringify(old, null, 2), {
-        mode: 0o600,
-      });
-      this.runs.splice(index, 1);
+      const file = join(this.dataDir, 'archive', old.id + '.json');
+      const exists = existsSync(file);
+      writeSnapshot(file, old);
+      if (!exists) newArchives.push(file);
+      runs.splice(index, 1);
     }
+    return runs;
   }
   cancel(id) {
     const c = this.controllers.get(id);
@@ -635,13 +730,21 @@ export class Office {
     return true;
   }
   accept(id) {
+    if (this.storageError && !this.persist())
+      throw new AcceptanceError(507, this.storageError.message);
     const run = this.runs.find((entry) => entry.id === id);
     if (!run) throw new AcceptanceError(404, '依頼が見つかりません');
     if (run.status !== 'completed')
       throw new AcceptanceError(409, '完了した依頼だけを受け入れできます');
     if (run.acceptance?.status === 'accepted') return run.acceptance;
+    const previous = { events: [...run.events], updatedAt: run.updatedAt };
     run.acceptance = { status: 'accepted', acceptedAt: new Date().toISOString() };
-    this.event(run, 'commander', 'accepted', 'ユーザーが成果を受け入れました');
+    this.recordEvent(run, 'commander', 'accepted', 'ユーザーが成果を受け入れました');
+    const saved = this.persist(() => {
+      delete run.acceptance;
+      Object.assign(run, previous);
+    });
+    if (!saved) throw new AcceptanceError(507, this.storageError.message);
     return run.acceptance;
   }
   async task(run, all, id, instruction, context, signal, options = {}) {
@@ -1451,6 +1554,13 @@ export class Office {
         this.event(run, 'commander', 'revision', '指摘事項を実装担当へ戻します');
       }
     } catch (e) {
+      if (e.code === 'OFFICE_PEER_STOP_UNCONFIRMED') {
+        this.attention(
+          run,
+          '会社Macでの停止を確認できません。再依頼する前に会社Macで実行状況を確認してください。',
+        );
+        return;
+      }
       if (!signal.aborted && (reviewLoopFailure || e.code === 'OFFICE_LOOP_GUARD')) {
         this.attention(run, safeErrorMessage(e));
         return;

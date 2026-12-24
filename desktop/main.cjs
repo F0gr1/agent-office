@@ -268,17 +268,18 @@ async function createWindow() {
   }
 }
 
-async function activeRunCount() {
-  if (!origin) return 0;
+async function quitRisk() {
+  if (!origin) return {};
   const response = await fetch(`${origin}/api/state`, {
     signal: AbortSignal.timeout(3000),
     cache: 'no-store',
   });
   if (!response.ok) throw new Error(`作業状態を確認できません (${response.status})`);
   const state = await response.json();
-  return Array.isArray(state.runs)
+  const count = Array.isArray(state.runs)
     ? state.runs.filter((run) => ['running', 'queued'].includes(run.status)).length
     : Number(Boolean(state.activeRunId));
+  return { count, unsaved: Boolean(state.storageError) };
 }
 
 async function requestQuit() {
@@ -287,20 +288,23 @@ async function requestQuit() {
   try {
     let force = false;
     if (server?.owned) {
-      let count = 0;
+      let risk = {};
       try {
-        count = await activeRunCount();
+        risk = await quitRisk();
       } catch {
         // stop() determines whether the owned process has already exited.
       }
-      if (count > 0) {
+      const { count, unsaved } = risk;
+      if (count > 0 || unsaved) {
         if (SMOKE_TEST)
           throw new Error('作業中のため起動検証では停止しません。サーバーと作業を残しています。');
         const choice = dialog.showMessageBoxSync({
           type: 'warning',
-          title: '実行中の作業があります',
-          message: `${count} 件の作業が進行中です。終了すると中断されます。`,
-          buttons: ['作業を続ける', '中断して終了'],
+          title: unsaved ? '未保存の作業があります' : '実行中の作業があります',
+          message: unsaved
+            ? '空き容量を確保すると保存を再試行します。今終了すると未保存の記録が失われ、進行中の作業も中断します。'
+            : `${count} 件の作業が進行中です。終了すると中断されます。`,
+          buttons: unsaved ? ['保存を待つ', '保存せずに終了'] : ['作業を続ける', '中断して終了'],
           defaultId: 0,
           cancelId: 0,
         });
@@ -399,7 +403,7 @@ if (!app.requestSingleInstanceLock()) {
           origin,
           office: window,
           open: (target, id) =>
-            ['new', 'list', 'work', 'results', 'consultation'].includes(target)
+            ['new', 'list', 'work', 'results', 'consultation', 'ideas'].includes(target)
               ? letter({ target, id })
               : openFromPets(target, id),
           closeDetails: () => letter.close(),

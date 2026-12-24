@@ -1327,3 +1327,170 @@ label[for='quick-text'] {
   padding-top: 6px;
   font-weight: 600;
 }
+
+#storage-warning {
+  padding: 12px 16px;
+  background: var(--panel);
+  color: var(--ink);
+  border-left: 4px solid var(--coral);
+  font-size: 14px;
+  line-height: 1.7;
+}
+#work-suggestions {
+  padding: 18px 22px;
+  overflow-wrap: anywhere;
+}
+#suggestion-heading {
+  font-size: 17px;
+  margin: 0;
+}
+#suggestion-status,
+#suggestion-list small {
+  color: var(--muted);
+  font-size: 12px;
+}
+#suggestion-status {
+  margin: 5px 0;
+}
+#suggestion-list > details {
+  border-top: 1px solid var(--line);
+  padding: 8px 0;
+}
+#suggestion-list summary {
+  cursor: pointer;
+  padding: 8px 0;
+  line-height: 1.7;
+}
+#suggestion-list summary strong {
+  font-size: 15px;
+}
+#suggestion-list small {
+  display: inline-block;
+  margin-inline-start: 10px;
+}
+.suggestion-mark {
+  display: inline-block;
+  margin-right: 9px;
+  font-weight: 700;
+  color: var(--green);
+  background: var(--mint);
+  border-radius: 6px;
+  padding: 2px 7px;
+  font-size: 12px;
+}
+.suggestion-mark[data-level='高'] {
+  background: #ffe6d6;
+  color: #813916;
+}
+#suggestion-list p,
+#suggestion-feedback {
+  line-height: 1.75;
+  font-size: 14px;
+  margin: 4px 0 8px;
+}
+#suggestion-list details details,
+#work-suggestions a {
+  color: var(--green);
+  font-size: 13px;
+}
+#suggestion-list details details p {
+  color: var(--ink);
+}
+#work-suggestions a {
+  display: inline-block;
+  text-decoration: underline;
+  padding: 7px;
+}
+#suggestion-feedback:empty {
+  display: none;
+}
+#suggestion-list details details .suggestion-note {
+  color: var(--muted);
+  font-size: 12px;
+}
+#work-suggestions .text-button {
+  min-height: 36px;
+  font-size: 13px;
+  color: var(--green);
+}
+
+#machines {
+  padding: 16px 22px;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.65;
+}
+#machines-title {
+  font-size: 17px;
+  margin: 0;
+}
+#machines .section-topline {
+  flex-wrap: wrap;
+  gap: 4px;
+}
+#machine-check,
+#machines summary {
+  color: var(--green);
+  font-weight: 650;
+  font-size: 13px;
+  cursor: pointer;
+  min-height: 36px;
+  padding: 7px 0;
+}
+.machine-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  gap: 12px;
+  margin: 8px 0;
+  font-variant-numeric: tabular-nums;
+}
+.machine-grid strong {
+  margin-right: 6px;
+  font-size: 14px;
+}
+#machines span {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+#machines p {
+  white-space: pre-line;
+  margin: 3px 0;
+}
+#machines p:empty {
+  display: none;
+}
+#machines details {
+  margin-top: 8px;
+  border-top: 1px solid var(--line);
+}
+#machine-form fieldset {
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+#machine-form legend {
+  font-weight: 700;
+  padding: 0;
+}
+#machine-form label {
+  min-width: 0;
+  gap: 4px;
+}
+#machine-form :is(input, select) {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--ink);
+  padding: 10px;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+  font: inherit;
+}
+#machine-peer-error,
+#machine-error {
+  border-left: 3px solid var(--coral);
+  padding-left: 8px;
+}

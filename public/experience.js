@@ -1,6 +1,7 @@
 import { markdown } from './markdown.js';
 import { progress, isFindings, questionText, revisionReport } from '../lib/progress.mjs';
 import { resultEntries } from './workflow.js';
+import { reportNotes } from '../lib/recorded-tasks.mjs';
 import { verificationGroups } from './verification.js';
 
 export function selectionAfterUpdate(runs, selectedId, activeId) {
@@ -94,7 +95,25 @@ export function conversationEntries(run, filter = 'all') {
         content: task.result?.content || task.result?.summary || task.error,
         at: task.finishedAt,
       });
+    const notes = reportNotes(task.result);
+    if (notes.length)
+      messages.push({
+        id: task.id + '-notes',
+        taskId: task.id,
+        roleId: task.roleId,
+        kind: '要約・指摘',
+        content: notes.join('\n\n'),
+        at: task.finishedAt,
+      });
   }
+  if (run.error && !messages.some((m) => m.content === run.error))
+    messages.push({
+      id: 'run-error',
+      roleId: 'commander',
+      kind: '実行エラー',
+      content: run.error,
+      at: run.updatedAt,
+    });
   const question = run.escalation?.result?.consultation?.question;
   if (question && !messages.some((m) => m.kind === '社員からの確認' && m.content === question))
     messages.push({

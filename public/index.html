@@ -64,7 +64,7 @@
             <span id="connection-dot" class="connection-dot"></span
             ><span id="connection-label">接続を確認中</span>
           </div>
-          <small>このMacで実行</small>
+          <small>このMacで受付</small>
         </div>
       </aside>
 
@@ -81,6 +81,7 @@
           </div>
         </div>
 
+        <p id="storage-warning" class="run-error" role="alert" hidden></p>
         <section id="times-panel" hidden aria-label="Slack投稿の確認" tabindex="-1">
           <div id="times-list"></div>
           <div id="times-feedback" role="status"></div>
@@ -122,6 +123,84 @@
             <a href="#new-task">添付・詳細設定</a>
           </form>
           <div id="quick-answer" hidden></div>
+        </section>
+        <section
+          id="machines"
+          data-page="office"
+          class="experience-panel"
+          aria-labelledby="machines-title"
+        >
+          <div class="section-topline">
+            <h2 id="machines-title">Macの負荷と質問の振り分け</h2>
+            <button type="button" class="text-button" id="machine-check">今すぐ確認</button>
+          </div>
+          <div class="machine-grid">
+            <div>
+              <strong>このMac</strong> <span id="machine-local-state">確認中</span>
+              <p id="machine-local-load"></p>
+            </div>
+            <div>
+              <strong>会社Mac</strong> <span id="machine-peer-state">確認中</span>
+              <p id="machine-peer-load"></p>
+              <p id="machine-response"></p>
+              <p id="machine-peer-error"></p>
+            </div>
+          </div>
+          <p id="machine-last"></p>
+          <p id="machine-error" role="alert"></p>
+          <details>
+            <summary>接続設定 <span id="machine-current"></span></summary>
+            <form id="machine-form" autocomplete="off">
+              <fieldset disabled>
+                <legend>会社Macの利用方法</legend>
+                <p>会社Macに専用ワーカーを導入し、このMacからSSHで接続できるようにしてください。</p>
+                <div class="machine-grid">
+                  <label
+                    >利用モード
+                    <select id="machine-mode">
+                      <option value="off">オフ</option>
+                      <option value="monitor">負荷の確認のみ</option>
+                      <option value="auto">質問を自動で振り分ける</option>
+                    </select>
+                  </label>
+                  <label
+                    >SSH接続先（user@host または別名）
+                    <input id="machine-target" placeholder="user@host" spellcheck="false" />
+                  </label>
+                </div>
+                <div id="machine-permission" hidden>
+                  <p>
+                    許可した案件でコミットが一致し、未コミットの変更がない場合に、新規のCodex質問を会社Macに送ることがあります。質問と回答はこのMacの「トーク・履歴」に残ります。会話の続き、添付・履歴・追加条件付きの質問、編集はこのMacで処理します。
+                  </p>
+                  <div class="machine-grid">
+                    <label>送信を許可するプロジェクト<select id="machine-project"></select></label>
+                    <label
+                      >会社Macのホームからの相対パス<input
+                        id="machine-path"
+                        placeholder="Projects/sample-app"
+                        spellcheck="false"
+                    /></label>
+                  </div>
+                </div>
+                <button class="secondary-button" type="submit">設定を保存</button>
+              </fieldset>
+            </form>
+          </details>
+          <p id="machine-feedback" role="status"></p>
+        </section>
+        <section
+          id="work-suggestions"
+          data-page="office"
+          class="experience-panel"
+          aria-labelledby="suggestion-heading"
+        >
+          <div class="section-topline">
+            <h2 id="suggestion-heading">モカの提案</h2>
+            <button type="button" class="text-button" id="suggestion-refresh">更新</button>
+          </div>
+          <p id="suggestion-status" role="status">直近14日間の作業履歴を確認しています…</p>
+          <div id="suggestion-list"></div>
+          <div id="suggestion-feedback" role="status"></div>
         </section>
 
         <section

@@ -93,10 +93,12 @@ function createLetter({ origin, root, displayId, isQuitting }) {
             body,
             letterBody(projects, { kind: 'ordinary', projectId: input.projectId, instruction }),
           );
-        if (!['start', 'ask', 'answer', 'revise'].includes(action))
+        if (!['start', 'ask', 'answer', 'revise', 'investigate'].includes(action))
           throw Error('依頼種別が不正です。');
         return await post(
-          action === 'ask' || (action === 'answer' && input.readOnly) ? 'questions' : 'runs',
+          ['ask', 'investigate'].includes(action) || (action === 'answer' && input.readOnly)
+            ? 'questions'
+            : 'runs',
           body,
         );
       } finally {

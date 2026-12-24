@@ -438,12 +438,14 @@ aside button:hover {
   background: #2b8265;
 }
 
+#alerts #ideas,
 #alerts #counts {
   background: #f5fff9;
   color: #20553f;
   border-color: #39745a;
   max-width: calc(100vw - 32px);
 }
+#alerts #ideas:before,
 #alerts #counts:before {
   content: none;
 }
@@ -465,6 +467,7 @@ aside button:hover {
   overflow-wrap: anywhere;
   text-align: left;
 }
+#alerts #ideas:hover,
 #alerts #counts:hover,
 #alerts #ongoing:hover {
   filter: brightness(0.94);

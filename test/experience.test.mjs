@@ -101,6 +101,28 @@ test('talk keeps root input, additions and recorded reports without inventing me
   assert.equal(conversationEntries(run).at(-1).kind, '実行エラー');
 });
 
+test('提案の根拠が要約、指摘、実行エラーだけにある場合もトークで確認できる', () => {
+  const run = {
+    instruction: '依存の確認',
+    error: '同期エラーが発生',
+    tasks: [
+      {
+        id: '1',
+        roleId: 'commander',
+        result: {
+          summary: 'PR #4 は PR #3 のマージ待ちです',
+          content: '作業を保留',
+          issues: ['進行待ち', '作業を保留'],
+        },
+      },
+    ],
+  };
+  assert.deepEqual(
+    conversationEntries(run).map((row) => row.content),
+    [run.instruction, '作業を保留', 'PR #4 は PR #3 のマージ待ちです\n\n進行待ち', run.error],
+  );
+});
+
 test('talk shows the actual instructions and each question once', () => {
   const consultation = { question: 'どちらにしますか？' };
   const r = {

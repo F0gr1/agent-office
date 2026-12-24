@@ -71,3 +71,27 @@ test('client surfaces busy/error response without retrying submission', async ()
   );
   assert.equal(posts, 1);
 });
+
+test('model selection is never submitted to a backend without the capability', async () => {
+  let posts = 0;
+  await assert.rejects(
+    submitToOffice(
+      localOrigin(),
+      { instruction: '確認', modelSelection: { commander: { model: 'gpt-6.2-astra' } } },
+      async () => {
+        posts++;
+        return response({ capabilities: { automaticDispatch: true } });
+      },
+    ),
+    /更新して再起動/,
+  );
+  assert.equal(posts, 1);
+  await assert.rejects(
+    submitToOffice(localOrigin(), { instruction: '指揮官はGPT-6.2 Astra' }, async () => {
+      posts++;
+      return response({ capabilities: { automaticDispatch: true } });
+    }),
+    /更新して再起動/,
+  );
+  assert.equal(posts, 2);
+});

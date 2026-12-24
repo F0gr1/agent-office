@@ -8,6 +8,7 @@
 !/package.json
 !/package-lock.json
 !/projects.example.json
+!/slack-app-manifest.json
 !/codex-history.example.json
 !/start.command
 !/*.mjs
@@ -32,6 +33,12 @@
 !/desktop/
 /desktop/*
 !/desktop/*.cjs
+!/desktop/letter.html
+!/desktop/letter.js
+!/desktop/desk.js
+!/desktop/pets.html
+!/desktop/pets.js
+!/desktop/pets.css
 !/desktop/*.plist
 !/desktop/config.example.json
 !/desktop/assets/

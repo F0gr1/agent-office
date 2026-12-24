@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'none'"
+    />
+    <title>Agent Office の仲間たち</title>
+    <link rel="stylesheet" href="pets.css" />
+    <script src="pets.js" defer></script>
+  </head>
+  <body>
+    <main aria-label="デスクトップの仲間"></main>
+    <div id="bubble" role="status" hidden></div>
+    <div id="alerts" aria-live="polite">
+      <button id="counts" hidden></button>
+      <button id="ongoing" hidden></button>
+      <div id="review-card" hidden>
+        <button id="review"></button
+        ><button id="read" aria-label="この通知を閉じる" title="通知のみ閉じます">×</button>
+      </div>
+      <button id="times-review" hidden></button>
+      <button id="dot-review" hidden></button>
+    </div>
+    <aside hidden>
+      <strong></strong><small></small>
+      <button data-action="new">手紙で依頼する</button>
+      <button data-action="work">作業の詳細</button>
+      <button data-action="team"></button>
+      <button data-action="reset">みんなを整列</button>
+      <button data-action="hide">全員を隠す</button>
+      <button data-action="close">閉じる</button>
+    </aside>
+  </body>
+</html>

@@ -100,3 +100,27 @@ test('talk keeps root input, additions and recorded reports without inventing me
   assert.deepEqual(conversationEntries(null), []);
   assert.equal(conversationEntries(run).at(-1).kind, '実行エラー');
 });
+
+test('talk shows the actual instructions and each question once', () => {
+  const consultation = { question: 'どちらにしますか？' };
+  const r = {
+    kind: 'question',
+    rootInstruction: '最初',
+    instruction: '追加',
+    userAdditions: ['追加'],
+    tasks: [
+      {
+        id: '1',
+        roleId: 'commander',
+        instruction: '概要',
+        promptInstruction: '実際の指示',
+        result: { consultation, content: '調査内容' },
+      },
+    ],
+    escalation: { result: { consultation } },
+  };
+  assert.deepEqual(
+    conversationEntries(r).map((row) => row.content),
+    ['最初', '追加', '実際の指示', 'どちらにしますか？', '調査内容'],
+  );
+});

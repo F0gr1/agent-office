@@ -1,0 +1,26 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+function subscribe(channel, callback) {
+  if (typeof callback !== 'function') throw new TypeError('callback');
+  const listener = (_event, data) => callback(data);
+  ipcRenderer.on(channel, listener);
+  if (channel === 'pets:state') ipcRenderer.send('pets:ready');
+  return () => ipcRenderer.removeListener(channel, listener);
+}
+
+contextBridge.exposeInMainWorld('pets', {
+  onState: (callback) => subscribe('pets:state', callback),
+  onMove: (callback) => subscribe('pets:move', callback),
+  capture(value) {
+    if (typeof value === 'boolean') ipcRenderer.send('pets:capture', value);
+  },
+  open(target, role) {
+    if (target === 'work' && typeof role === 'string') return ipcRenderer.send('pets:role', role);
+    if (['new', 'work', 'office', 'expedition', 'list', 'times'].includes(target))
+      ipcRenderer.send('pets:open', target);
+  },
+  review: (id, kind) => ipcRenderer.send('pets:review', id, kind),
+  automation: () => ipcRenderer.send('pets:automation'),
+  drop: (role) => ipcRenderer.send('pets:drop', role),
+  hide: () => ipcRenderer.send('pets:hide'),
+});

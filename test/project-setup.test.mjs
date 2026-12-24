@@ -181,12 +181,22 @@ for (const reviewed of [false, 'empty-proof', true])
           roleId,
           reason: '必要な工程',
           instruction: '確認してください',
+          model: 'gpt-6-sol',
+          effort: 'high',
+          modelReason: '確認工程に適する',
+          constraintIds: [],
         }))
       : [];
     const office = new Office({
       dataDir: join(workspace, 'state'),
       workspaceRoot: workspace,
       runtime: { available: true },
+      getModelCatalog: () => ({
+        source: 'test',
+        fetchedAt: 'test',
+        cliVersion: 'test',
+        models: [{ id: 'gpt-6-sol', efforts: ['high'] }],
+      }),
       runner: async ({ role }) => ({
         ...ok,
         verification: role.id === 'reviewer' && reviewed === true ? reviewProof(workspace) : [],
@@ -225,11 +235,21 @@ for (const change of ['content', 'added'])
       roleId,
       reason: '必要',
       instruction: '確認',
+      model: 'gpt-6-sol',
+      effort: 'high',
+      modelReason: '確認工程に適する',
+      constraintIds: [],
     }));
     const office = new Office({
       dataDir: join(workspace, 'state'),
       workspaceRoot: workspace,
       runtime: { available: true },
+      getModelCatalog: () => ({
+        source: 'test',
+        fetchedAt: 'test',
+        cliVersion: 'test',
+        models: [{ id: 'gpt-6-sol', efforts: ['high'] }],
+      }),
       runner: async ({ role, prompt }) => {
         if (role.id === 'reviewer') assert.match(prompt, /配置対象のSkill草案を全件レビュー/);
         if (role.id === 'commander' && commanders++ === 1)

@@ -1,0 +1,126 @@
+.office-md {
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.7;
+  text-align: left;
+  font-size: 14px;
+  font-weight: 400;
+}
+.office-md,
+.office-md * {
+  user-select: text;
+}
+.office-md > div > :first-child {
+  margin-top: 0;
+}
+.office-md > div > :last-child {
+  margin-bottom: 0;
+}
+.office-md :is(h2, h3, h4, h5, h6),
+#report .office-md :is(h2, h3, h4, h5, h6) {
+  margin: 1em 0 0.4em;
+  font-size: 1.06em;
+  line-height: 1.45;
+  color: inherit;
+}
+.office-md h2,
+#report .office-md h2 {
+  font-size: 1.25em;
+  border-bottom: 1px solid #839c8d66;
+  padding-bottom: 5px;
+}
+.office-md p,
+#report .office-md p {
+  margin: 0.4em 0;
+  white-space: normal;
+  color: inherit;
+  font-size: inherit;
+}
+.office-md :is(ol, ul) {
+  padding-left: 1.6em;
+  margin: 0.4em 0;
+}
+.office-md ul {
+  list-style: disc;
+}
+.office-md ol {
+  list-style: decimal;
+}
+.office-md blockquote {
+  margin: 0.7em 0;
+  padding: 0.4em 0.85em;
+  border-left: 3px solid #659f85;
+  background: #73a89114;
+}
+.office-md code {
+  border-radius: 4px;
+  background: #889b9425;
+  padding: 0.1em 0.3em;
+  font:
+    0.92em/1.6 ui-monospace,
+    monospace;
+}
+.office-md pre,
+.office-md pre.md-original {
+  margin: 0.6em 0;
+  padding: 10px;
+  background: #1d302e;
+  color: #edf7f0;
+  border-radius: 8px;
+  overflow: auto;
+  white-space: pre;
+  max-height: 340px;
+  font:
+    13px/1.6 ui-monospace,
+    monospace;
+}
+.office-md pre.md-original {
+  white-space: pre-wrap;
+}
+.office-md pre code {
+  background: none;
+  padding: 0;
+  font-size: inherit;
+  color: inherit;
+}
+.office-md .md-scroll {
+  max-width: 100%;
+  overflow: auto;
+  margin: 0.7em 0;
+}
+.office-md table {
+  border-collapse: collapse;
+  font-size: 0.94em;
+  min-width: 100%;
+}
+.office-md :is(th, td) {
+  border: 1px solid #839c8d77;
+  min-width: 6em;
+  text-align: left;
+  padding: 0.4em 0.65em;
+  vertical-align: top;
+}
+.office-md th {
+  background: #63ab8c24;
+}
+.office-md tr:nth-child(even) {
+  background: #889b9412;
+}
+.office-md .md-reference {
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+.office-md details.md-source,
+#report .office-md details.md-source {
+  background: none;
+  border: none;
+  margin: 0.5em 0 0;
+  padding: 0;
+  font-size: 12px;
+}
+.office-md .md-source summary {
+  cursor: pointer;
+  opacity: 0.8;
+}

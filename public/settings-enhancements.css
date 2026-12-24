@@ -283,6 +283,9 @@
 .settings-dialog-v2 .settings-advanced .settings-fields {
   margin-top: 17px;
 }
+.settings-dialog-v2 .settings-advanced + .settings-duty {
+  margin-top: 18px;
+}
 .settings-dialog-v2 .settings-capability-note {
   grid-column: 1 / -1;
   margin: 0;
@@ -444,4 +447,40 @@
   display: grid;
   align-content: start;
   gap: 0.7rem;
+}
+
+.automation-settings fieldset {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: 10px 16px;
+  margin: 14px 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  min-width: 0;
+}
+.automation-settings label {
+  display: block;
+  min-width: 0;
+}
+.automation-settings label span {
+  display: block;
+  margin-bottom: 4px;
+}
+.automation-settings legend {
+  font-weight: 650;
+}
+.automation-settings input:not([type='checkbox']),
+.automation-settings textarea {
+  width: 100%;
+  box-sizing: border-box;
+}
+.automation-settings label:has(input[type='checkbox']) {
+  grid-column: 1 / -1;
+}
+.automation-settings ul {
+  padding-inline-start: 1.25rem;
+  overflow-wrap: anywhere;
+}
+.automation-settings li {
+  margin-block: 8px;
 }

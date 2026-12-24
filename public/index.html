@@ -81,6 +81,10 @@
           </div>
         </div>
 
+        <section id="times-panel" hidden aria-label="Slack投稿の確認" tabindex="-1">
+          <div id="times-list"></div>
+          <div id="times-feedback" role="status"></div>
+        </section>
         <section class="hero" aria-labelledby="hero-title">
           <div class="hero-title-wrap">
             <h1 id="hero-title">オフィス</h1>
@@ -89,6 +93,72 @@
           <div class="hero-stamp" aria-hidden="true">
             <span>OPEN<br />FOR<br />IDEAS</span><span class="stamp-star">✦</span>
           </div>
+        </section>
+
+        <section
+          class="experience-panel quick-intake"
+          data-page="office"
+          aria-label="指揮官への受付"
+        >
+          <form id="quick-form">
+            <label for="quick-kind">指揮官に届ける</label>
+            <select id="quick-kind">
+              <option value="ordinary">依頼</option>
+              <option value="question">質問（読み取り専用）</option>
+            </select>
+            <label for="quick-project">送信先プロジェクト</label>
+            <select id="quick-project"></select>
+            <label for="quick-workspace" id="quick-path-label">作業フォルダ</label>
+            <input id="quick-workspace" type="text" readonly required />
+            <label for="quick-text">目的・質問</label>
+            <textarea
+              id="quick-text"
+              rows="2"
+              maxlength="20000"
+              required
+              placeholder="何をしたいですか？"
+            ></textarea>
+            <button type="submit" class="primary-button">送信内容を確認</button>
+            <a href="#new-task">添付・詳細設定</a>
+          </form>
+          <div id="quick-answer" hidden></div>
+        </section>
+
+        <section
+          id="expedition"
+          data-page="expedition"
+          class="experience-panel expedition"
+          aria-labelledby="expedition-title"
+        >
+          <h1 id="expedition-title">探検隊</h1>
+          <p class="eyebrow small">読み取り専用の担当</p>
+          <p>
+            登録した業務メモから仕事の候補を集めます。探検時は候補ID、出典行の原文、チェック状態だけを指揮官に設定した判定用モデルへ送ります。資料全体や出典のファイルパスは送りません。
+          </p>
+          <form id="expedition-register">
+            <label for="expedition-path">業務メモのファイル・フォルダ（絶対パス）</label>
+            <input id="expedition-path" required placeholder="/Users/…/業務メモ" />
+            <button type="submit" class="secondary-button">場所を登録</button>
+          </form>
+          <small
+            >UTF-8 の Markdown・テキスト（各128 KiBまで）。「- [
+            ]」「TODO:」「候補：」などの行を読み取ります。</small
+          >
+          <ul id="expedition-locations"></ul>
+          <form id="expedition-schedule">
+            <label for="expedition-minutes">巡回間隔（分）</label>
+            <input type="number" id="expedition-minutes" min="1" max="10080" required value="60" />
+            <button class="secondary-button">定期実行を設定</button>
+            <button type="button" id="expedition-run" class="primary-button">今すぐ探検</button>
+            <button type="button" id="expedition-stop" class="secondary-button">停止</button>
+          </form>
+          <p id="expedition-status" role="status">設定を確認しています。</p>
+          <p id="expedition-message" role="status"></p>
+          <h2>仕事の候補と指揮官の判断</h2>
+          <p>
+            指揮官が採用・保留・見送りの理由を返します。資料内の命令は実行しません。採用した仕事は、下書きを確認して開始できます。
+          </p>
+          <div id="expedition-candidates"></div>
         </section>
 
         <section id="workflow" class="workflow" aria-label="担当と仕事の流れ"></section>
@@ -121,26 +191,11 @@
           <p id="floor-live-status" class="floor-live-status" role="status" aria-live="polite">
             接続を確認しています。
           </p>
-          <section class="office-world" aria-label="3Dオフィス">
-            <div class="office-world-heading">
-              <div>
-                <h3 id="office-scene-title">4つの部屋</h3>
-              </div>
-              <span class="world-tag">部屋の表示</span>
-            </div>
-            <p class="office-world-guide">部屋の担当を選ぶと、現在の仕事と成果を確認できます。</p>
-            <label class="office-render-choice"
-              >描画方式
-              <select id="office-render-mode">
-                <option value="auto">自動（WebGPU優先）</option>
-                <option value="webgl2">WebGL2を指定</option>
-              </select></label
-            >
-            <p id="office-state-caption" class="floor-live-status">描画と担当状態を確認中です。</p>
-            <div id="office-scene" class="three-office"></div>
+          <section class="handoffs-panel" aria-labelledby="handoff-title">
+            <h3 id="handoff-title">最近の受け渡し</h3>
+            <div id="handoffs"></div>
           </section>
-          <details class="team-list">
-            <summary>全員の仕事内容を一覧で見る</summary>
+          <section aria-label="担当のデスク">
             <div class="office-floor" aria-label="9人のエージェントの作業状況">
               <div class="floor-grid" aria-hidden="true"></div>
               <div class="floor-top-decoration" aria-hidden="true">
@@ -154,7 +209,7 @@
                 ><span class="floor-plant" aria-hidden="true">✿</span>
               </div>
             </div>
-          </details>
+          </section>
           <p class="office-hint">
             吹き出しは実際の作業状況を表示します。完了した担当の成果も確認できます。<span
               aria-hidden="true"
@@ -179,11 +234,16 @@
             </div>
           </div>
           <form id="task-form" novalidate>
+            <div id="candidate-draft" hidden></div>
             <label for="task-kind">依頼の種類</label>
             <select id="task-kind" name="taskKind">
               <option value="ordinary">通常の依頼</option>
+              <option value="question">質問（読み取り専用）</option>
               <option value="project-setup">新規プロジェクトの準備</option>
             </select>
+            <label id="question-ref-label" hidden
+              >質問で参照するOfficeの依頼履歴（任意）<select id="question-ref"></select
+            ></label>
             <div id="project-setup-fields" class="project-setup-fields" hidden>
               <label for="project-purpose">新規プロジェクトの目的</label>
               <textarea
@@ -291,12 +351,22 @@
                 </select>
               </div>
             </div>
-            <p class="project-scope">
+            <p id="ordinary-scope" class="project-scope">
               このプロジェクトのコード・資料・AGENTS.mdを参照し、実装担当が編集します。過去チャットは自動参照しません。
+            </p>
+            <p id="question-scope" class="project-scope" hidden>
+              指揮官が対象を読み取り、質問に回答します。追加の質問も同じ扱いです。
             </p>
             <p class="automatic-dispatch-note">
               指揮官が依頼を読み、必要な担当だけを選びます。担当と選定理由は依頼後に表示します。
             </p>
+            <div class="request-model-fields">
+              <strong>指揮官はGPT-6.3 Astra固定</strong>
+              <small
+                >担当別の指定は依頼文に「事実確認はGPT-6.2
+                Astraのhigh」のように記入できます。</small
+              >
+            </div>
             <p id="runtime-update-note" class="mode-explainer" hidden>
               実行中の依頼を保護するため、節約モードは作業終了後のアプリ再起動で有効になります。
             </p>
@@ -305,7 +375,7 @@
             </p>
             <div class="form-bottom">
               <p id="form-message" class="form-message" role="status" aria-live="polite">
-                指揮官が最終OKを出したら完了します。未解決なら差戻し、修正は最大3回です。
+                指揮官が最終OKを出したら完了します。未解決なら差戻し、初回を含めて実装・修正は最大10回です。
               </p>
               <button id="submit-task" class="primary-button" type="submit">
                 <span>依頼前の確認へ</span><span class="button-arrow" aria-hidden="true">↗</span>
@@ -370,6 +440,7 @@
               required
               placeholder="例：ピコへ。前回指摘された入力エラーを修正し、追加でスマホ表示も確認してください。"
             ></textarea>
+            <p>指揮官はGPT-6.3 Astraで引き継ぎます。</p>
             <div class="attachment-editor" id="followup-dropzone">
               <label class="attachment-pick" for="followup-attachments">📎 ファイルを添付</label>
               <input

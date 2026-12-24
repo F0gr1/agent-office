@@ -1,3 +1,4 @@
+import { isFindings, progress, revisionReport } from '../lib/progress.mjs';
 const groups = [
   [{ key: 'brief', role: 'commander', label: '指示整理' }],
   [{ key: 'researcher', role: 'researcher', label: '調査', optional: true }],
@@ -23,25 +24,7 @@ const labels = {
   unknown: '接続未確認',
 };
 
-export function resultEntries(run) {
-  if (Array.isArray(run?.tasks) && run.tasks.length) return run.tasks.filter(Boolean);
-  if (!run?.agents) return [];
-  return Object.entries(run.agents)
-    .filter(([, value]) => value && (value.result || value.output))
-    .map(([roleId, value], index) => ({
-      id: `legacy-${roleId}-${index}`,
-      roleId,
-      instruction: value.assignment || '',
-      status: value.status,
-      startedAt: value.startedAt,
-      finishedAt: value.finishedAt,
-      result: { ...value.result, content: value.result?.content || value.output },
-      error: value.error,
-      model: value.model,
-      effort: value.effort,
-      provider: value.provider,
-    }));
-}
+export { resultEntries } from '../lib/recorded-tasks.mjs';
 
 function automaticWorkflow(run, connected) {
   const assignments = Array.isArray(run?.dispatch?.assignments)
@@ -97,12 +80,14 @@ function automaticWorkflow(run, connected) {
         : run.status === 'failed'
           ? 'エラー · 対応が必要'
           : run.status === 'needs_attention'
-            ? '確認待ち · 次の指示が必要'
+            ? progress(run) + (isFindings(run) || revisionReport(run) ? ' · 返信不要' : '')
             : active.length
               ? `${active.map((item) => item.label).join('・')}が作業中`
               : assignments.length
                 ? '選ばれた担当の更新を待っています'
                 : '指揮官が担当を選んでいます';
+  if (run?.kind === 'question' && ['running', 'queued', 'completed'].includes(run.status))
+    headline = run.status === 'completed' ? '指揮官が回答しました' : '指揮官が質問を確認しています';
   if (!connected) headline = '接続を確認中 · 表示は最後に取得した状態です';
   return {
     automatic: true,
@@ -198,7 +183,7 @@ export function workflowView(run, connected = true) {
         : run.status === 'failed'
           ? 'エラー · 対応が必要'
           : run.status === 'needs_attention'
-            ? '確認待ち · 次の指示が必要'
+            ? progress(run) + (isFindings(run) || revisionReport(run) ? ' · 返信不要' : '')
             : consulting
               ? '社長室 · 解決方法を相談中'
               : active.length

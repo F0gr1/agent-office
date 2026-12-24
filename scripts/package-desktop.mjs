@@ -40,6 +40,18 @@ try {
   mkdirSync(join(app, 'desktop', 'assets'), { recursive: true });
   for (const file of [
     'main.cjs',
+    'companions.cjs',
+    'companions-preload.cjs',
+    'letter.html',
+    'letter.js',
+    'desk.js',
+    'markdown.bundle.js',
+    'markdown.css',
+    'letter.cjs',
+    'letter-preload.cjs',
+    'pets.html',
+    'pets.js',
+    'pets.css',
     'navigation.cjs',
     'runtime.cjs',
     'entitlements.plist',

@@ -1,7 +1,17 @@
 {
   "type": "object",
   "additionalProperties": false,
-  "required": ["summary", "content", "verdict", "issues", "checks", "verification", "dispatch"],
+  "required": [
+    "summary",
+    "content",
+    "verdict",
+    "issues",
+    "checks",
+    "verification",
+    "dispatch",
+    "consultation",
+    "artifacts"
+  ],
   "properties": {
     "summary": {
       "type": "string"
@@ -26,9 +36,16 @@
         "additionalProperties": false,
         "required": ["status", "subject", "evidence"],
         "properties": {
-          "status": { "type": "string", "enum": ["verified", "unverified", "failed"] },
-          "subject": { "type": "string" },
-          "evidence": { "type": "string" }
+          "status": {
+            "type": "string",
+            "enum": ["verified", "unverified", "failed"]
+          },
+          "subject": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "string"
+          }
         }
       }
     },
@@ -52,7 +69,15 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["roleId", "reason", "instruction"],
+            "required": [
+              "roleId",
+              "reason",
+              "instruction",
+              "model",
+              "effort",
+              "modelReason",
+              "constraintIds"
+            ],
             "properties": {
               "roleId": {
                 "type": "string"
@@ -62,10 +87,55 @@
               },
               "instruction": {
                 "type": "string"
+              },
+              "model": {
+                "type": "string"
+              },
+              "effort": {
+                "type": "string"
+              },
+              "modelReason": {
+                "type": "string"
+              },
+              "constraintIds": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
               }
             }
           }
         }
+      }
+    },
+    "consultation": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["question", "recommendation", "rationale", "recipient"],
+          "properties": {
+            "recipient": { "type": "string", "enum": ["user", "reception"] },
+            "question": {
+              "type": "string"
+            },
+            "recommendation": {
+              "type": "string"
+            },
+            "rationale": {
+              "type": "string"
+            }
+          }
+        }
+      ]
+    },
+    "artifacts": {
+      "type": "array",
+      "items": {
+        "type": "string"
       }
     }
   }

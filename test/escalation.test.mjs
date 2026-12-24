@@ -102,6 +102,24 @@ test('read-only preparation can hand off implementation permissions as evidence'
   assert.equal(run.escalation.status, 'resolved');
 });
 
+test('a builder handoff cannot override approval required in the preparation details', async (t) => {
+  const { run } = setup(
+    t,
+    async ({ role }) =>
+      role.id === 'researcher'
+        ? {
+            ...blocked('書き込み権限がないため実装担当へ引き継ぐ'),
+            content: '資料閲覧には本人の承認が必要です',
+          }
+        : pass,
+    ['researcher'],
+  );
+  await run.promise;
+  assert.equal(run.status, 'needs_attention');
+  assert.equal(run.escalation.status, 'awaiting_user');
+  assert.equal(run.agents.builder.status, 'idle');
+});
+
 test('implementation permission block requires user action even if commander claims a plan', async (t) => {
   const calls = [];
   const { run } = setup(t, async ({ role, prompt }) => {
@@ -148,6 +166,9 @@ test('blocked builder retries within permissions and still needs QA, reviews and
     'commander',
   ]);
   assert.equal(run.escalation.status, 'resolved');
+  assert.equal(run.escalation.outcome.verdict, 'pass');
+  assert.equal(run.escalation.outcome.attempt, 2);
+  assert.equal(run.escalation.outcome.summary, '確認済み');
 });
 
 test('repeated block has at most two commander incident calls and never reaches review', async (t) => {

@@ -190,3 +190,23 @@ test('automatic repair shows reviewer waiting instead of its prior completed inv
     'revise',
   );
 });
+
+test('workflow labels separate reporting from decisions in both modes', () => {
+  for (const selectionMode of ['auto', 'manual']) {
+    const run = {
+      status: 'needs_attention',
+      selectionMode,
+      round: 10,
+      tasks: [
+        { roleId: 'builder', round: 10, result: { verdict: 'pass' } },
+        { roleId: 'qa', round: 10, result: { verdict: 'revise', issues: ['未対応'] } },
+      ],
+    };
+    assert.equal(workflowView(run).headline, '自動修正が停止 · 返信不要');
+    run.escalation = {
+      status: 'awaiting_user',
+      result: { consultation: { recipient: 'user', question: '対象はどちらですか？' } },
+    };
+    assert.equal(workflowView(run).headline, 'あなたへの質問');
+  }
+});

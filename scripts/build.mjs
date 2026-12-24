@@ -11,12 +11,25 @@ await build({
   legalComments: 'inline',
 });
 
+await build({
+  entryPoints: [new URL('../public/markdown.js', import.meta.url).pathname],
+  outfile: new URL('../desktop/markdown.bundle.js', import.meta.url).pathname,
+  bundle: true,
+  format: 'iife',
+  globalName: 'OfficeMarkdown',
+  target: ['es2022'],
+  minify: true,
+});
+copyFileSync(
+  new URL('../public/markdown.css', import.meta.url),
+  new URL('../desktop/markdown.css', import.meta.url),
+);
 const css = [
   'base.css',
-  'office-scene.css',
   'settings-enhancements.css',
   'experience.css',
   'theme.css',
+  'markdown.css',
 ].map((name) => readFileSync(new URL(`../public/${name}`, import.meta.url), 'utf8'));
 writeFileSync(new URL('../public/styles.css', import.meta.url), css.join('\n'));
 const dist = new URL('../dist/', import.meta.url);

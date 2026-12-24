@@ -11,7 +11,23 @@ const assignment = (roleId) => ({
   roleId,
   reason: `${roleId}が今回必要`,
   instruction: `${roleId}の完了条件`,
+  model: roleId === 'researcher' || roleId.startsWith('custom_') ? 'gpt-6-luna' : 'gpt-6-sol',
+  effort: 'high',
+  modelReason: `${roleId}の仕事に適する`,
+  constraintIds: [],
 });
+const catalog = {
+  provider: 'codex',
+  source: 'test catalog',
+  fetchedAt: '2026-12-15T00:00:00Z',
+  cliVersion: 'test',
+  models: ['gpt-6-sol', 'gpt-6-luna', 'gpt-6.2-astra'].map((id) => ({
+    id,
+    name: id,
+    efforts: ['medium', 'high'],
+    defaultEffort: 'high',
+  })),
+};
 function setup(t, runner, settings) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'office-dispatch-')));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -21,6 +37,7 @@ function setup(t, runner, settings) {
     runtime: {},
     runner,
     ...(settings ? { getSettings: () => settings } : {}),
+    getModelCatalog: () => catalog,
   });
 }
 for (let n = 1; n <= 3; n++) {
@@ -57,6 +74,40 @@ for (let n = 1; n <= 3; n++) {
     });
   }
 }
+for (const mode of ['auto', 'manual']) {
+  test(`preparation waits for personal approval even with a commander plan (${mode})`, async (t) => {
+    const calls = [];
+    const office = setup(t, async ({ role, schemaFile }) => {
+      calls.push(role.id);
+      if (schemaFile === 'dispatch.schema.json')
+        return {
+          ...ok,
+          dispatch: {
+            summary: '調査して実装',
+            assignments: ['researcher', 'builder', 'qa'].map(assignment),
+          },
+        };
+      if (role.id === 'researcher')
+        return {
+          ...ok,
+          verdict: 'blocked',
+          summary: '資料の閲覧権限がありません。本人の承認が必要です',
+        };
+      return { ...ok, content: '代替資料を使って先に進む' };
+    });
+    const run = office.start({
+      instruction: '資料を調査して実装',
+      workspace: office.workspaceRoot,
+      specialists: mode === 'manual' ? ['researcher'] : undefined,
+    });
+    await run.promise;
+    assert.equal(run.selectionMode, mode);
+    assert.deepEqual(calls, ['commander', 'researcher', 'commander']);
+    assert.equal(run.status, 'needs_attention');
+    assert.equal(run.escalation.status, 'awaiting_user');
+    assert.match(run.escalation.reason, /本人の承認/);
+  });
+}
 test('invalid, disabled, duplicate, unsafe and out-of-order dispatches are rejected', () => {
   const roles = defaultSettings().agents;
   roles.find((r) => r.id === 'designer').enabled = false;
@@ -70,7 +121,9 @@ test('invalid, disabled, duplicate, unsafe and out-of-order dispatches are rejec
     ['builder', 'qa', 'planner'],
   ]) {
     assert.throws(() =>
-      validateDispatch({ summary: '選定', assignments: ids.map(assignment) }, roles),
+      validateDispatch({ summary: '選定', assignments: ids.map(assignment) }, roles, {
+        catalogs: { codex: catalog },
+      }),
     );
   }
   for (const value of [
@@ -78,7 +131,7 @@ test('invalid, disabled, duplicate, unsafe and out-of-order dispatches are rejec
     {},
     { summary: '選定', assignments: [{ roleId: 'qa', reason: '', instruction: '実行' }] },
   ])
-    assert.throws(() => validateDispatch(value, roles));
+    assert.throws(() => validateDispatch(value, roles, { catalogs: { codex: catalog } }));
 });
 test('missing model dispatch stops without a fallback team', async (t) => {
   const calls = [];
@@ -177,5 +230,6 @@ test('automatic unresolved checks never complete and attempts are bounded', asyn
   const run = office.start({ instruction: '実装', workspace: office.workspaceRoot });
   await run.promise;
   assert.equal(run.status, 'needs_attention');
-  assert.equal(run.tasks.filter((t) => t.roleId === 'builder').length, 3);
+  assert.equal(run.tasks.filter((t) => t.roleId === 'builder').length, 10);
+  assert.equal(run.tasks.filter((t) => t.roleId === 'qa').length, 10);
 });

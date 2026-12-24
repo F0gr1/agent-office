@@ -1,5 +1,17 @@
+import { markdown } from './markdown.js';
+import { progress, isFindings, questionText, revisionReport } from '../lib/progress.mjs';
 import { resultEntries } from './workflow.js';
 import { verificationGroups } from './verification.js';
+
+export function selectionAfterUpdate(runs, selectedId, activeId) {
+  if (runs.some((run) => run.id === selectedId)) return selectedId;
+  return activeId || runs[0]?.id || null;
+}
+
+export function continuationBlocked(state, run) {
+  if (!run || run.archived || ['queued', 'running'].includes(run.status)) return true;
+  return state.blockedContinuationIds?.includes(run.id) ?? Boolean(state.activeRunId);
+}
 
 export function displayRunStatus(run, connected, runtimeAvailable, stopping) {
   if (!run) return connected && runtimeAvailable ? 'idle' : 'unknown';
@@ -26,7 +38,11 @@ export function finalResult(run) {
   if (run?.status !== 'completed') return null;
   return (
     resultEntries(run)
-      .filter((task) => task.roleId === 'commander' && task.result?.verdict === 'pass')
+      .filter(
+        (task) =>
+          task.roleId === 'commander' &&
+          (run.kind === 'question' ? task.result : task.result?.verdict === 'pass'),
+      )
       .at(-1)?.result || null
   );
 }
@@ -36,29 +52,38 @@ export function conversationEntries(run, filter = 'all') {
     {
       id: 'input',
       roleId: 'user',
-      kind: '元の入力',
+      kind: run.kind === 'question' ? '最初の質問' : '最初の指示',
       content: run.rootInstruction || run.instruction || '',
-      at: run.createdAt,
+      at: run.continueFromRunId ? null : run.createdAt,
     },
   ];
   (run.userAdditions || []).forEach((content, index) =>
     messages.push({
       id: `addition-${index}`,
       roleId: 'user',
-      kind: '修正・追加の入力',
+      kind: (run.kind === 'question' ? '追加の質問・回答 ' : '追加指示・回答 ') + (index + 1),
       content,
       at: null,
     }),
   );
   for (const task of resultEntries(run)) {
-    if (task.instruction)
+    if (task.promptInstruction || task.instruction)
       messages.push({
         id: `${task.id}-request`,
         taskId: task.id,
         roleId: task.roleId,
         kind: '担当への依頼',
-        content: task.instruction,
+        content: task.promptInstruction || task.instruction,
         at: task.startedAt,
+      });
+    if (task.result?.consultation?.question)
+      messages.push({
+        id: task.id + '-question',
+        taskId: task.id,
+        roleId: task.roleId,
+        kind: '社員からの確認',
+        content: task.result.consultation.question,
+        at: task.finishedAt,
       });
     if (task.result || task.error)
       messages.push({
@@ -70,6 +95,15 @@ export function conversationEntries(run, filter = 'all') {
         at: task.finishedAt,
       });
   }
+  const question = run.escalation?.result?.consultation?.question;
+  if (question && !messages.some((m) => m.kind === '社員からの確認' && m.content === question))
+    messages.push({
+      id: 'consultation',
+      roleId: run.escalation.sourceRole || 'commander',
+      kind: '社員からの確認',
+      content: question,
+      at: run.escalation.updatedAt,
+    });
   return messages.filter(
     (message) => filter === 'all' || message.roleId === 'user' || message.roleId === filter,
   );
@@ -101,6 +135,7 @@ const shortId = (run) => (run?.id ? run.id.slice(0, 8) : '');
 const pages = [
   ['office', 'ホーム', '⌂'],
   ['new-task', '新しい依頼', '＋'],
+  ['expedition', '探検隊', '⌕'],
   ['work', '作業詳細', '◌'],
   ['talk', 'トーク・履歴', '☏'],
   ['consultation', '社長に相談', '✦'],
@@ -278,6 +313,7 @@ export function createExperience(api) {
   function applyPage(target) {
     page = pages.some(([id]) => id === target) ? target : 'office';
     document.body.dataset.page = page;
+    api.pageChanged?.(page);
     main
       .querySelectorAll('[data-page]')
       .forEach((el) => el.toggleAttribute('data-route-hidden', el.dataset.page !== page));
@@ -358,26 +394,42 @@ export function createExperience(api) {
           ['作業範囲への希望', run.requestContext?.scope],
           ['対象', run.workspace],
         ]) {
-          if (value) details.append(node('h4', label), node('p', value));
+          if (value)
+            details.append(
+              node('h4', label),
+              label === '対象' ? node('p', value) : markdown(value),
+            );
         }
         brief.append(
           details,
           node(
             'small',
-            `${api.status(displayRunStatus(run, online, true, api.stopping()))} · ${api.role(run.stage).name}`,
+            `${api.status(displayRunStatus(run, online, true, api.stopping()), run)} · ${api.role(run.stage).name}`,
           ),
         );
         if (['needs_attention', 'failed'].includes(run.status)) {
+          const revision = revisionReport(run);
           brief.append(
-            node('strong', '判断・対応が必要です', 'brief-attention'),
+            node(
+              'strong',
+              progress(run) + (isFindings(run) || revision ? ' · 返信不要' : ''),
+              'brief-attention',
+            ),
             node(
               'p',
-              run.escalation?.result?.summary ||
+              questionText(run) ||
+                revision?.issues[0] ||
+                run.escalation?.result?.issues?.[0] ||
+                run.escalation?.result?.summary ||
                 run.escalation?.reason ||
                 run.error ||
                 '相談の記録を確認してください。',
             ),
-            action('何を判断するか見る', () => navigate('consultation'), 'text-button'),
+            action(
+              isFindings(run) || revision ? '指摘を読む' : '確認内容を見る',
+              () => navigate('consultation'),
+              'text-button',
+            ),
           );
         }
       } else brief.append(node('p', '依頼はありません。'));
@@ -407,15 +459,23 @@ export function createExperience(api) {
                 ? working
                     .map((role) => `${role.name}：${api.agentMessage(run, role.id)}`)
                     .join(' ／ ')
-                : run
-                  ? '現在、作業中の担当はいません。'
-                  : '必要な担当は、依頼後に指揮官が選びます。',
+                : run?.status === 'needs_attention'
+                  ? isFindings(run) || revisionReport(run)
+                    ? 'モカからの報告です。返信は不要です。'
+                    : progress(run) + ' · 相談を開いて詳細を確認してください。'
+                  : run?.status === 'completed' && run.acceptance?.status !== 'accepted'
+                    ? '成果を開いて内容を確認してください。'
+                    : run
+                      ? '現在、作業中の担当はいません。'
+                      : '必要な担当は、依頼後に指揮官が選びます。',
         ),
       );
       status.append(
         action(
           run && ['needs_attention', 'failed'].includes(run.status)
-            ? '相談を確認する'
+            ? isFindings(run) || revisionReport(run)
+              ? '報告を読む'
+              : '相談を確認する'
             : !online
               ? '接続設定を確認'
               : run
@@ -468,23 +528,28 @@ export function createExperience(api) {
         );
         if (message.taskId) article.dataset.taskId = message.taskId;
         article.append(
-          node('strong', message.roleId === 'user' ? 'あなた' : api.role(message.roleId).name),
+          node(
+            'strong',
+            message.roleId === 'user'
+              ? 'あなた'
+              : api.role(message.roleId).name +
+                  (message.kind === '担当への依頼' ? ' への指示' : ''),
+          ),
           node(
             'small',
             `${message.kind} · ${message.at ? new Date(message.at).toLocaleString('ja-JP') : '時刻の記録なし'}`,
           ),
         );
         const details = node('details');
-        details.open =
-          message.roleId === 'user' && String(valueText(message.content) || '').length < 600;
+        details.open = message.roleId === 'user' || message.kind === '社員からの確認';
         details.append(
           node(
             'summary',
-            message.roleId === 'user'
-              ? '入力の全文'
+            message.roleId === 'user' || details.open
+              ? '全文'
               : String(valueText(message.content) || '').slice(0, 180) || '報告の全文',
           ),
-          node('pre', valueText(message.content)),
+          markdown(valueText(message.content)),
         );
         article.append(details);
         messages.append(article);
@@ -504,7 +569,15 @@ export function createExperience(api) {
       );
       messages.append(box);
     }
-    const fs = JSON.stringify([run?.id, run?.status, run?.tasks, run?.agents, run?.acceptance]);
+    const canContinue = api.canContinue();
+    const fs = JSON.stringify([
+      run?.id,
+      run?.status,
+      run?.tasks,
+      run?.agents,
+      run?.acceptance,
+      canContinue,
+    ]);
     if (fs !== resultSignature) {
       resultSignature = fs;
       final.replaceChildren(node('p', '最終成果', 'eyebrow small'));
@@ -513,7 +586,7 @@ export function createExperience(api) {
         node('h3', run?.status === 'completed' ? '指揮官の最終結果' : '最終結果はまだありません'),
       );
       if (result) {
-        final.append(node('p', result.summary));
+        final.append(markdown(result.summary));
         final.append(
           node(
             'p',
@@ -525,7 +598,7 @@ export function createExperience(api) {
         details.open = true;
         details.append(
           node('summary', '最終回答の全文を見る'),
-          node('pre', valueText(result.content)),
+          markdown(valueText(result.content)),
         );
         final.append(details);
         const groups = verificationGroups(result);
@@ -584,9 +657,12 @@ export function createExperience(api) {
         }
       });
       accept.disabled = run?.acceptance?.status === 'accepted';
-      if (result) final.append(accept);
-      const follow = action('修正・追加を依頼する', () => api.followup());
-      follow.disabled = !run || ['queued', 'running'].includes(run.status) || !api.canContinue();
+      if (result && !run.archived) final.append(accept);
+      const follow = action(
+        run?.kind === 'question' ? '続けて質問する' : '修正・追加を依頼する',
+        () => api.followup(),
+      );
+      follow.disabled = !canContinue;
       if (!follow.disabled) final.append(follow);
     }
     applyResultsFilter();

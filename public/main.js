@@ -1,14 +1,34 @@
+import { mountTimes } from './times.js';
+import { markdown } from './markdown.js';
+import {
+  progress,
+  isFindings,
+  questionText,
+  revisionReport,
+  implementationProgress,
+  stopDetails,
+} from '../lib/progress.mjs';
+import { deskTarget } from '../lib/desk-target.mjs';
+import { petNavigation } from './pet-navigation.js';
 import { mountSettings } from './settings.js';
-import { createOfficeScene } from './office-scene.js';
+import { mountHandoffs } from './handoffs.js';
+import { mountExpedition } from './expedition.js';
 import { speechFor } from './speech.js';
 import { escalationView } from './escalation.js';
 import { workflowView, resultEntries } from './workflow.js';
 import { progressView } from './progress.js';
 import { roleOrder as baseRoleOrder, optionalRoles, roleDefaults } from './roles.js';
 import { avatars } from './avatars.js';
-import { createExperience, displayRunStatus, stoppingView } from './experience.js';
+import {
+  createExperience,
+  displayRunStatus,
+  stoppingView,
+  selectionAfterUpdate,
+  continuationBlocked,
+} from './experience.js';
 import { verificationGroups } from './verification.js';
 import { projectSetupInstruction } from './project-setup.js';
+import { normalizeSelection } from '../lib/model-selection-input.mjs';
 
 // DOM references and local UI state.
 const $ = (id) => document.getElementById(id);
@@ -48,16 +68,14 @@ let state = {
   workspaceRoot: '',
 };
 let roleOrder = [...baseRoleOrder];
-let sceneSignature = '';
-let renderMode = 'auto';
+let draftCandidate = null;
 let showingCurrentTeam = false;
 const linkedRunId = new URLSearchParams(window.location.search).get('run');
+let quickSignature;
 let selectedRunId = linkedRunId;
 let selectedRoleId = 'commander';
-let manuallySelectedRun = Boolean(linkedRunId);
 let requestInFlight = false;
 let submitting = false;
-let cancelling = false;
 const stoppingRuns = new Set();
 let followupSubmitting = false;
 let followupSourceId = null;
@@ -69,7 +87,7 @@ let connected = false;
 let formMessageSource = 'default';
 let projects = [];
 const roomNodes = new Map();
-let officeScene = null;
+
 let experience = null;
 let approvedRequest = null;
 const attachmentDrafts = { task: [], followup: [] };
@@ -84,11 +102,6 @@ try {
 } catch {
   /* Private storage may be unavailable. */
 }
-ui.renderMode = $('office-render-mode');
-ui.renderMode.addEventListener('change', () => {
-  renderMode = ui.renderMode.value;
-  renderOfficeScene();
-});
 function updateThemeToggle() {
   const dark = document.documentElement.dataset.theme === 'dark';
   ui.themeToggle.setAttribute('aria-pressed', String(dark));
@@ -125,11 +138,20 @@ ui.workspace.addEventListener('input', () => {
 ui.project.addEventListener('change', syncProjectChoice);
 let ordinaryProjectChoice = null;
 ui.taskKind.addEventListener('change', () => {
+  clearCandidate();
   const setup = ui.taskKind.value === 'project-setup';
+  if (!setup) $('quick-kind').value = ui.taskKind.value;
+  updateQuestionRefs();
+  const question = ui.taskKind.value === 'question';
+  $('question-scope').hidden = !question;
+  $('ordinary-scope').hidden = question;
+  document.querySelector('.automatic-dispatch-note').hidden = question;
   $('project-setup-fields').hidden = !setup;
   document.querySelector('label[for="task-instruction"]').textContent = setup
     ? '補足すること（任意）'
-    : '何をしてほしいですか？';
+    : question
+      ? '指揮官への質問'
+      : '何をしてほしいですか？';
   ui.instruction.required = !setup;
   if (setup && ui.project.value === '') {
     ordinaryProjectChoice = { project: ui.project.value, workspace: ui.workspace.value };
@@ -160,7 +182,11 @@ function updateMotionSetting() {
   const systemReduced = Boolean(reducedMotion?.matches);
   document.documentElement.dataset.motion =
     motionPreference === 'off' || systemReduced ? 'off' : 'on';
-  renderOfficeScene();
+
+  if (document.documentElement.dataset.motion === 'off')
+    $('handoffs')
+      .querySelectorAll('.delivering')
+      .forEach((item) => item.classList.remove('delivering'));
   ui.motionToggle.disabled = systemReduced;
   ui.motionToggle.setAttribute('aria-pressed', String(motionPreference === 'off' || systemReduced));
   ui.motionToggle.textContent = systemReduced
@@ -205,7 +231,8 @@ function displayDate(value) {
   const date = new Date(value);
   return Number.isFinite(date.getTime()) ? timeFormatter.format(date) : '—';
 }
-function statusText(value) {
+function statusText(value, run) {
+  if (value === 'needs_attention' && run) return progress(run);
   return (
     {
       queued: '開始待ち',
@@ -295,6 +322,7 @@ function syncProjectChoice() {
       : `専用フォルダ：${ui.workspace.value || '読み込み中'}`;
     workspaceEdited = Boolean(selected);
   }
+  syncQuickTarget();
   loadProjectHistory();
 }
 async function loadProjectHistory() {
@@ -461,13 +489,18 @@ function renderFloorStatus() {
     ui.floorLiveStatus.textContent = `いま作業中：${working.map((id) => role(id).name).join('・')}`;
   else if (run?.status === 'running')
     ui.floorLiveStatus.textContent = '依頼は実行中です。担当の更新を待っています。';
+  else if (run?.status === 'needs_attention')
+    ui.floorLiveStatus.textContent =
+      isFindings(run) || revisionReport(run)
+        ? 'モカからの報告 · 返信不要'
+        : progress(run) + ' · 相談を開いて詳細を確認してください。';
   else if (run)
     ui.floorLiveStatus.textContent = `選択中の依頼：${statusText(run.status)}。作業中の担当はいません。`;
   else ui.floorLiveStatus.textContent = '依頼を待っています。作業中の担当はいません。';
 }
 
 // Create each room once so polling never restarts its animation or steals focus.
-function createRoom(id, index) {
+function createRoom(id) {
   const button = document.createElement('button');
   button.type = 'button';
   button.dataset.role = id;
@@ -475,18 +508,13 @@ function createRoom(id, index) {
   const accent = text('span', '', 'room-accent');
   accent.setAttribute('aria-hidden', 'true');
   const copy = text('div', '', 'room-copy');
-  const label = text('div', '', 'room-label');
-  label.append(
-    text('span', String(index + 1)),
-    document.createTextNode(` ROOM ${String(index + 1).padStart(2, '0')}`),
-  );
   const name = text('h3', '', 'room-name');
   const title = text('p', '', 'room-title');
   const current = text('p', '', 'room-current');
   const bubble = text('div', '', 'room-speech');
   const status = text('div', '', 'room-agent-status');
   status.append(text('span', '', 'agent-dot'), text('span', '', 'status-label'));
-  copy.append(label, name, title, current, bubble, status);
+  copy.append(name, title, current, bubble, status);
   const art = text('div', '', 'room-art');
   const scene = text('span', '', 'room-scene');
   scene.setAttribute('aria-hidden', 'true');
@@ -508,7 +536,7 @@ function createRoom(id, index) {
     selectedRoleId = id;
     experience?.navigate('work');
     renderRooms();
-    renderOfficeScene();
+
     renderDetail();
     renderResults();
     if (window.innerWidth <= 1050) ui.detail.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -524,10 +552,10 @@ function renderRooms() {
       roomNodes.delete(id);
     }
   }
-  roleOrder.forEach((id, index) => {
+  roleOrder.forEach((id) => {
     let button = roomNodes.get(id);
     if (!button) {
-      button = createRoom(id, index);
+      button = createRoom(id);
       roomNodes.set(id, button);
       ui.rooms.append(button);
     }
@@ -686,10 +714,10 @@ function renderResults() {
           'result-task-meta',
         ),
       );
-      if (clean(task.instruction)) {
+      if (clean(task.promptInstruction || task.instruction)) {
         const assignment = text('details', '', 'result-assignment');
         assignment.append(text('summary', '担当への依頼を確認'));
-        assignment.append(text('p', task.instruction, 'result-task-text'));
+        assignment.append(markdown(task.promptInstruction || task.instruction));
         body.append(assignment);
       }
       if (clean(result.summary)) {
@@ -698,7 +726,7 @@ function renderResults() {
       }
       if (result.content != null && safeOutput(result.content)) {
         body.append(text('h4', '結果の全文'));
-        body.append(text('pre', safeOutput(result.content), 'result-task-content'));
+        body.append(markdown(safeOutput(result.content)));
       }
       if (clean(result.verdict))
         body.append(text('p', `判定：${result.verdict}`, 'result-task-meta'));
@@ -731,7 +759,10 @@ function renderResults() {
       }
       if (clean(task.error)) body.append(text('p', task.error, 'run-error'));
       const meta = [task.provider, task.model, task.effort].filter(Boolean).join(' · ');
-      if (meta) body.append(text('p', meta, 'result-task-meta'));
+      if (meta) body.append(text('p', `起動指定：${meta}`, 'result-task-meta'));
+      if (task.modelSelection?.reason)
+        body.append(text('p', `選定理由：${task.modelSelection.reason}`, 'result-task-meta'));
+      if (meta) body.append(text('p', '実行モデルの独立確認：未確認', 'result-task-meta'));
       const copy = text('button', 'この結果をコピー', 'result-copy');
       copy.type = 'button';
       const feedback = text('span', '', 'result-copy-feedback');
@@ -808,7 +839,7 @@ function renderDetail() {
       const instructions = text('details', '', 'result-assignment');
       instructions.append(
         text('summary', '担当へ渡した指示を読む'),
-        text('p', task.promptInstruction || task.instruction || '指示の記録なし'),
+        markdown(task.promptInstruction || task.instruction || '指示の記録なし'),
         text('small', `呼び出しID ${task.id} · ${task.round ?? '旧記録'}ラウンド`),
       );
       card.append(instructions);
@@ -912,11 +943,14 @@ function renderDetail() {
   );
   fragment.append(providerRow);
   const modelRow = text('div', '', 'model-row');
-  modelRow.append(text('span', 'モデル'), text('strong', model));
+  modelRow.append(text('span', '起動指定モデル'), text('strong', model));
   fragment.append(modelRow);
   const effortRow = text('div', '', 'model-row');
   effortRow.append(text('span', '推論強度'), text('strong', effort));
   fragment.append(effortRow);
+  if (invocation?.modelSelection?.reason)
+    fragment.append(text('p', `選定理由：${invocation.modelSelection.reason}`, 'run-meta'));
+  if (invocation?.model) fragment.append(text('p', '実行モデルの独立確認：未確認', 'run-meta'));
   const result = invocation ? invocation.result : current?.result;
   if (result && Array.isArray(result.issues) && result.issues.length) {
     const section = text('section', '', 'detail-findings');
@@ -937,17 +971,17 @@ function renderDetail() {
   const output = safeOutput(invocation ? result?.content : result?.content || current?.output);
   if (output) {
     const section = text('div', '', 'detail-output');
-    section.append(text('p', '担当からの出力', 'detail-mini-heading'), text('pre', output));
+    section.append(text('p', '担当からの出力', 'detail-mini-heading'), markdown(output));
     fragment.append(section);
   }
   if (run) {
     const context = text('details', null, 'detail-input-context');
     context.append(
       text('summary', '対応するユーザー入力'),
-      text('p', run.rootInstruction || run.instruction),
+      markdown(run.rootInstruction || run.instruction),
     );
     if (run.userAdditions?.length)
-      context.append(text('h4', '追加の指示'), text('p', run.userAdditions.join('\n')));
+      context.append(text('h4', '追加の指示'), ...run.userAdditions.map(markdown));
     fragment.append(context);
     const links = text('div', null, 'detail-view-actions');
     for (const [label, callback] of [
@@ -975,7 +1009,7 @@ function officeSpeech(run, input) {
   ) {
     return {
       label: view.title,
-      message: view.summary || view.reason,
+      message: questionText(run) || view.summary || view.reason,
       tone: view.consulting ? 'working' : 'blocked',
     };
   }
@@ -986,102 +1020,145 @@ function renderConsultation() {
   const host = $('ceo-consultation');
   const run = selectedRun();
   const view = escalationView(run);
+  const answered = run && deskTarget(run, runs()).answered;
+  const revision = revisionReport(run);
   const legacy = !view && ['needs_attention', 'failed'].includes(run?.status);
   host.hidden = !view && !legacy;
   if (host.hidden) return;
   const signature = JSON.stringify([
     run?.id,
     run?.escalation,
+    answered,
     run?.status,
     run?.error,
     connected,
-    state.activeRunId,
-    followupSubmitting,
+    canContinue(run),
   ]);
   if (host.dataset.signature === signature) return;
   host.dataset.signature = signature;
   const content = document.createDocumentFragment();
-  content.append(text('p', '指揮官への相談', 'eyebrow small'));
-  content.append(text('h1', 'この入力について、判断・対応が必要です'));
+  const findings = isFindings(run);
+  const reception = progress(run) === '受付への確認依頼';
+  content.append(
+    text('p', findings || revision ? '指揮官からの報告' : '指揮官への相談', 'eyebrow small'),
+  );
+  content.append(
+    text(
+      'h1',
+      answered
+        ? '回答済みです。続きは新しい実行で確認できます。'
+        : revision
+          ? revision.title + ' · 返信不要'
+          : view?.waiting || legacy
+            ? findings
+              ? '指摘・未確認点 · 返信不要'
+              : progress(run)
+            : '指揮官への相談記録',
+    ),
+  );
   const input = text('section', null, 'consultation-input');
   const originalInput = run.rootInstruction || run.instruction || '';
   input.append(
     text('h3', '対象の依頼'),
-    text('p', originalInput.length > 260 ? `${originalInput.slice(0, 260)}…` : originalInput),
+    originalInput.length > 260
+      ? text('p', originalInput.slice(0, 260) + '…')
+      : markdown(originalInput),
   );
   if (originalInput.length > 260) {
     const full = text('details');
-    full.append(text('summary', '元の入力をすべて読む'), text('p', originalInput));
+    full.append(text('summary', '元の入力をすべて読む'), markdown(originalInput));
     input.append(full);
   }
   if (run.userAdditions?.length)
-    input.append(text('h4', '今回の追加指示'), text('p', run.userAdditions.at(-1)));
+    input.append(text('h4', '今回の追加指示'), markdown(run.userAdditions.at(-1)));
   if (run.requestContext?.done)
     input.append(text('h4', '元の完了条件'), text('p', run.requestContext.done));
-  content.append(input);
-  content.append(text('h2', view?.title || '止まっている依頼を指揮官へ相談'));
-  const source = run.escalation?.sourceRole || run.stage;
-  content.append(text('p', `相談元：${role(source).name} · ${role(source).title}`, 'run-meta'));
-  content.append(
-    text('p', view?.reason || run.error || '担当の記録を確認してください。', 'consultation-reason'),
-  );
-  if (view?.instruction) {
-    content.append(text('h3', '指揮官からの対応指示'));
-    content.append(text('pre', view.instruction, 'consultation-instruction'));
-  } else {
+  const question = { ...run.escalation?.result?.consultation, question: questionText(run) };
+  if (revision) {
+    content.append(text('h2', revision.summary));
+    for (const issue of revision.issues) content.append(markdown(issue));
+    if (revision.repair && !answered)
+      content.append(
+        text('p', '続ける場合は「修正を依頼する」を押し、依頼文を確認して送信してください。'),
+      );
+  }
+  if (!answered && findings)
+    content.append(text('p', run.escalation.result.issues.join('\n'), 'consultation-reason'));
+  if (!answered && view?.waiting && question?.question) {
     content.append(
       text(
-        'p',
-        legacy
-          ? 'この履歴にはまだ指揮官の相談結果がありません。前の成果を引き継いで相談できます。'
-          : view?.consulting
-            ? '原因・担当・必要な確認を整理しています。相談の判定は、依頼全体の完了判定とは別です。'
-            : '対応指示を取得できていません。元の記録を残して停止しています。',
+        'h2',
+        reception
+          ? '受付のCodexが確認すること · 本人の返信は不要です'
+          : 'あなたに回答してほしいこと',
       ),
+      markdown(question.question),
+    );
+    if (question.rationale) content.append(text('p', '確認が必要な理由　' + question.rationale));
+    if (question.recommendation)
+      content.append(
+        text(
+          'p',
+          (reception ? '確認方法の提案　' : '回答例（編集できます）　') + question.recommendation,
+        ),
+      );
+  }
+  content.append(input);
+  const source = run.escalation?.sourceRole || run.stage;
+  if (!revision && !findings && !answered && !question.question && (legacy || view?.waiting)) {
+    input.before(
+      text('h2', '停止した理由 · 質問は届いていません'),
+      text('p', stopDetails(run) || '停止理由の記録がありません。', 'consultation-reason'),
     );
   }
-  const incident = run.escalation;
-  const sourceReport = latestTask(run, source)?.result || agent(run, source)?.result;
-  const unresolved = Array.isArray(sourceReport?.issues) ? sourceReport.issues : [];
-  const context = text('section', null, 'consultation-context-grid');
-  for (const [label, value] of [
-    ['進めない理由', view?.reason || run.error || '理由の記録を取得できていません。'],
-    [
-      '指揮官が確認・試行したこと',
-      incident?.result?.summary ||
-        (view?.consulting
-          ? '指揮官が対応を確認しています。'
-          : '相談結果の記録がありません。試行済みとは判断できません。'),
-    ],
-    [
-      'あなたに必要な判断・操作',
-      incident?.result?.issues?.length
-        ? incident.result.issues.map(safeOutput).join('\n')
-        : view?.instruction ||
-          (unresolved.length
-            ? `担当からの未解決事項について、修正条件や必要な情報・環境を追加指示で伝えてください。\n${unresolved.map(safeOutput).join('\n')}`
-            : '') ||
-          '相談元の記録を確認し、足りない情報や許可範囲を追加指示で伝えてください。具体的な要求はまだ記録されていません。',
-    ],
-  ]) {
-    const item = text('div');
-    item.append(text('h3', label), text('p', value));
-    context.append(item);
+  if (!revision) {
+    content.append(text('p', `相談元　${role(source).name} · ${role(source).title}`, 'run-meta'));
+    if (view?.instruction) {
+      const report = text('details');
+      report.append(
+        text('summary', findings ? '報告の全文' : '指揮官の回答と対応方針'),
+        markdown(view.instruction),
+      );
+      report.open = !view.waiting;
+      content.append(report);
+    } else if (view?.consulting)
+      content.append(text('p', view.reason || '指揮官が対応を確認しています。'));
   }
-  content.append(
-    context,
-    text(
-      'p',
-      '途中の回答による同一処理の再開には未対応です。元の入力と成果を引き継ぐ、新しい依頼として送信します。',
-      'followup-note',
-    ),
-  );
-  if (view?.waiting)
-    content.append(
+  for (const entry of run.escalations || []) {
+    const item = text('details');
+    item.append(
       text(
-        'p',
-        '必要な情報・権限・環境を確認してから、修正・追加指示で続きを依頼してください。同じ条件での再送だけでは解消しない場合があります。',
+        'summary',
+        new Date(entry.createdAt).toLocaleString('ja-JP') +
+          ' · ' +
+          role(entry.sourceRole).name +
+          ' · ' +
+          escalationView({ escalation: entry }).title,
       ),
+    );
+    for (const line of [
+      entry.reason,
+      entry.result?.summary,
+      entry.result?.content,
+      entry.outcome && '再試行 ' + entry.outcome.attempt + '　' + entry.outcome.summary,
+    ])
+      if (line) item.append(text('p', line));
+    for (const v of entry.outcome?.verification || [])
+      item.append(
+        text(
+          'p',
+          { verified: '確認済み', failed: '失敗', unverified: '未確認' }[v.status] +
+            '　' +
+            v.subject +
+            '　' +
+            v.evidence,
+        ),
+      );
+    content.append(item);
+  }
+  if (!answered && (view?.waiting || legacy || revision))
+    content.append(
+      text('p', '送信すると元の依頼と成果を引き継いだ新しい実行が始まります。', 'followup-note'),
     );
   const show = text('button', 'モカの詳細を見る', 'followup-close');
   show.type = 'button';
@@ -1091,27 +1168,50 @@ function renderConsultation() {
     ui.detail.scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
   content.append(show);
-  if (legacy || view?.waiting) {
+  if (!answered && view?.waiting && question.question && question?.recommendation && !reception) {
+    const q = question;
+    const fill = text('button', 'おすすめを回答欄に入れる', 'followup-button');
+    fill.type = 'button';
+    fill.disabled = !canContinue(run);
+    fill.onclick = () => {
+      if (selectedRun()?.id !== run.id || !canContinue(run)) return;
+      $('open-followup').click();
+      const field = $('followup-instruction');
+      if (!field.value.trim()) field.value = q.recommendation;
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      field.focus();
+    };
+    input.before(fill);
+  }
+  if (!answered && (revision || legacy || view?.waiting)) {
     const follow = text(
       'button',
-      legacy ? '社長室への相談を入力する' : '対応・追加指示を入力する',
+      revision?.repair
+        ? '修正を依頼する'
+        : revision
+          ? '追加の依頼を入力（任意）'
+          : findings
+            ? '追加で質問する（任意）'
+            : reception
+              ? '受付での確認結果を入力'
+              : question.question
+                ? '回答を入力する'
+                : '追加情報を入力（任意）',
       'followup-button',
     );
     follow.type = 'button';
-    follow.disabled =
-      !connected ||
-      !state.capabilities?.continuation ||
-      Boolean(state.activeRunId) ||
-      followupSubmitting;
+    follow.disabled = !canContinue(run);
     follow.addEventListener('click', () => {
       $('open-followup').click();
-      if (!$('followup-instruction').value)
-        $('followup-instruction').value =
-          'モカへ。前回の未解決事項について、今の権限で担当へ渡せる作業と、私が準備する必要のある情報・権限・環境を分けてください。実行可能な解決手順を担当に指示し、未検証の項目は完了扱いにしないでください。';
       $('followup-form').scrollIntoView({ behavior: 'smooth', block: 'start' });
-      $('followup-instruction').focus();
+      const field = $('followup-instruction');
+      if (revision?.repair && !field.value.trim()) {
+        field.value = '前回の未解決の指摘を元の依頼範囲で修正し、再検証してください。';
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      field.focus();
     });
-    content.append(follow);
+    input.before(follow);
   }
   host.replaceChildren(content);
 }
@@ -1122,23 +1222,44 @@ function renderWorkflow() {
     workflowView(run, connected && state.runtime?.available !== false),
     stoppingRuns.has(run?.id) && ['running', 'queued'].includes(run?.status),
   );
+  const attempts = implementationProgress(run);
   const host = $('workflow');
-  const signature = JSON.stringify([run?.id, view, run?.escalation, selectedRoleId, run?.error]);
+  const signature = JSON.stringify([
+    run?.id,
+    view,
+    attempts,
+    run?.escalation,
+    selectedRoleId,
+    run?.error,
+  ]);
   if (host.dataset.signature === signature) return;
   host.dataset.signature = signature;
   const content = document.createDocumentFragment();
   host.classList.toggle('is-auto', Boolean(view.automatic));
-  content.append(text('p', view.automatic ? '担当の選定' : '仕事の流れ', 'eyebrow small'));
+  content.append(
+    text(
+      'p',
+      run?.kind === 'question'
+        ? '読み取り専用の質問'
+        : view.automatic
+          ? '担当の選定'
+          : '仕事の流れ',
+      'eyebrow small',
+    ),
+  );
   content.append(text('h2', view.headline, 'workflow-headline'));
+  if (attempts) content.append(text('p', attempts, 'workflow-note'));
   if (view.automatic && view.summary) content.append(text('p', view.summary, 'dispatch-summary'));
   content.append(
     text(
       'p',
-      view.automatic
-        ? run?.dispatch
-          ? '指揮官が今回必要な担当を選びました。担当を押すと詳しい記録が開きます。'
-          : '指揮官が依頼を確認しています。担当が決まると理由と依頼内容を表示します。'
-        : `工程を押すと担当の詳細が開きます。${view.round ? ` 実装・修正 ${view.round} / 3回` : ''}`,
+      run?.kind === 'question'
+        ? '指揮官が対象を読み取り、回答します。'
+        : view.automatic
+          ? run?.dispatch
+            ? '指揮官が今回必要な担当を選びました。担当を押すと詳しい記録が開きます。'
+            : '指揮官が依頼を確認しています。担当が決まると理由と依頼内容を表示します。'
+          : '工程を押すと担当の詳細が開きます。',
       'workflow-note',
     ),
   );
@@ -1229,22 +1350,20 @@ function renderHistory() {
   const all = runs();
   const signature = JSON.stringify([
     selectedRunId,
-    all
-      .slice(0, 25)
-      .map((run) => [
-        run.id,
-        run.instruction,
-        displayRunStatus(
-          run,
-          connected,
-          state.runtime?.available !== false,
-          stoppingRuns.has(run.id),
-        ),
-        run.createdAt,
-        run.projectId,
-        run.projectLabel,
-        run.workspace,
-      ]),
+    all.map((run) => [
+      run.id,
+      run.instruction,
+      displayRunStatus(
+        run,
+        connected,
+        state.runtime?.available !== false,
+        stoppingRuns.has(run.id),
+      ),
+      run.createdAt,
+      run.projectId,
+      run.projectLabel,
+      run.workspace,
+    ]),
     projects,
   ]);
   if (rendered.history === signature) return;
@@ -1255,7 +1374,7 @@ function renderHistory() {
     return;
   }
   const fragment = document.createDocumentFragment();
-  all.slice(0, 25).forEach((run) => {
+  all.forEach((run) => {
     const displayStatus = displayRunStatus(
       run,
       connected,
@@ -1265,19 +1384,25 @@ function renderHistory() {
     const button = text('button', '', `history-item ${selectedRunId === run.id ? 'selected' : ''}`);
     button.type = 'button';
     button.setAttribute('aria-pressed', String(selectedRunId === run.id));
-    button.append(text('span', clean(run.instruction) || '無題の依頼', 'history-item-title'));
+    button.append(
+      text(
+        'span',
+        (run.kind === 'question' ? '質問 · ' : '依頼 · ') +
+          (clean(run.instruction) || '無題の依頼'),
+        'history-item-title',
+      ),
+    );
     const meta = text('span', '', 'history-item-meta');
     meta.append(
       text('span', '', `mini-status ${displayStatus}`),
       document.createTextNode(
-        `${displayDate(run.createdAt)} · ${runProjectLabel(run)} · ${statusText(displayStatus)}`,
+        `${displayDate(run.createdAt)} · ${runProjectLabel(run)} · ${statusText(displayStatus, run)}`,
       ),
     );
     button.append(meta);
     button.addEventListener('click', () => {
       showingCurrentTeam = false;
       selectedRunId = run.id;
-      manuallySelectedRun = true;
       render();
       document
         .querySelector('.office-section')
@@ -1296,7 +1421,7 @@ function renderRun() {
     state.runtime?.available !== false,
     stoppingRuns.has(run?.id),
   );
-  const signature = JSON.stringify([run, displayStatus, cancelling, projects]);
+  const signature = JSON.stringify([run, displayStatus, projects]);
   if (rendered.run === signature) return;
   rendered.run = signature;
   ui.runStatus.className = `run-status-pill ${displayStatus}`;
@@ -1304,7 +1429,7 @@ function renderRun() {
     displayStatus === 'unknown'
       ? '接続を確認中'
       : run
-        ? statusText(displayStatus)
+        ? statusText(displayStatus, run)
         : '依頼を待っています';
   if (!run) {
     ui.runSummary.replaceChildren(
@@ -1316,9 +1441,17 @@ function renderRun() {
   const fragment = document.createDocumentFragment();
   fragment.append(text('p', clean(run.instruction) || '無題の依頼', 'run-text'));
   fragment.append(
-    text('p', `${statusText(displayStatus)} · ${displayDate(run.createdAt)} 開始`, 'run-meta'),
+    text('p', `${statusText(displayStatus, run)} · ${displayDate(run.createdAt)} 開始`, 'run-meta'),
   );
   fragment.append(text('p', `プロジェクト：${runProjectLabel(run)}`, 'run-meta'));
+  if (run.modelSelection?.commander)
+    fragment.append(
+      text(
+        'p',
+        `指揮官の利用者指定：${run.modelSelection.commander.model} / ${run.modelSelection.commander.effort || '推論強度は設定・候補から決定'}`,
+        'run-meta',
+      ),
+    );
   if (clean(run.workspace)) fragment.append(text('p', run.workspace, 'run-meta'));
   if (run.preparationVerification) {
     const checked = run.preparationVerification;
@@ -1402,7 +1535,6 @@ function renderRun() {
       if (!runs().some((item) => item.id === run.continueFromRunId)) return;
       showingCurrentTeam = false;
       selectedRunId = run.continueFromRunId;
-      manuallySelectedRun = true;
       render();
     });
     sourceLink.disabled = !runs().some((item) => item.id === run.continueFromRunId);
@@ -1419,28 +1551,29 @@ function renderRun() {
     );
   }
   fragment.append(text('p', '費用：未取得。トークン数を実測費用として表示しません。', 'run-meta'));
-  if (run.round != null && run.selectionMode !== 'auto')
-    fragment.append(
-      text('p', run.round ? `実装・修正 ${run.round} / 3回` : '仕様・準備の工程', 'run-meta'),
-    );
+  const implementation = implementationProgress(run);
+  if (implementation) fragment.append(text('p', implementation, 'run-meta'));
   if (run.status === 'completed') {
     fragment.append(
       text(
         'p',
-        run.selectionMode === 'auto'
-          ? '指揮官が担当の結果をまとめ、この依頼を完了しました。'
-          : '指揮官が最終承認しました。この依頼の追加実行はありません。',
+        run.kind === 'question'
+          ? '指揮官が質問に回答しました。'
+          : run.selectionMode === 'auto'
+            ? '指揮官が担当の結果をまとめ、この依頼を完了しました。'
+            : '指揮官が最終承認しました。この依頼の追加実行はありません。',
         'run-meta',
       ),
     );
   }
-  if (clean(run.error)) fragment.append(text('p', run.error, 'run-error'));
+  if (clean(run.error) && !revisionReport(run)) fragment.append(text('p', run.error, 'run-error'));
   ui.runSummary.replaceChildren(fragment);
   ui.cancel.hidden =
     !['queued', 'running'].includes(run.status) || !connected || state.runtime?.available === false;
-  ui.cancel.disabled = cancelling || stoppingRuns.has(run.id);
-  ui.cancel.textContent =
-    cancelling || stoppingRuns.has(run.id) ? '停止完了を確認しています…' : 'この実行を中止する';
+  ui.cancel.disabled = stoppingRuns.has(run.id);
+  ui.cancel.textContent = stoppingRuns.has(run.id)
+    ? '停止完了を確認しています…'
+    : 'この実行を中止する';
 }
 
 function renderActivity() {
@@ -1487,16 +1620,36 @@ function render() {
   roleOrder = displayRoles?.length ? displayRoles.map((item) => item.id) : [...baseRoleOrder];
   if (!roleOrder.includes(selectedRoleId)) selectedRoleId = 'commander';
   $('team-size-label').textContent = `${roleOrder.length}人のエージェント`;
-  $('office-scene-title').textContent = roleOrder.length > 9 ? '4つの部屋と登録担当' : '4つの部屋';
-  $('room-count').textContent =
-    `${roleOrder.length > 9 ? 5 : 4} rooms · ${roleOrder.length} members`;
+  $('room-count').textContent = `${roleOrder.length}席`;
   $('hero-intro').textContent =
     `登録担当 ${roleOrder.length}人。依頼ごとに指揮官が参加者を選びます。`;
   document
     .querySelector('.office-floor')
     .setAttribute('aria-label', `${roleOrder.length}人のエージェントの作業状況`);
   renderFloorStatus();
-  renderOfficeScene();
+  renderHandoffs(selectedRun(), connected);
+  syncQuickTarget();
+  const question = selectedRun();
+  $('quick-answer').hidden = question?.kind !== 'question';
+  if (question?.kind === 'question') {
+    const answer =
+      question.agents?.commander?.result?.content ||
+      question.error ||
+      (['running', 'queued'].includes(question.status)
+        ? '指揮官が回答を準備しています。'
+        : '回答の記録はありません。');
+    const box = $('quick-answer');
+    const signature = JSON.stringify([question.id, question.instruction, answer]);
+    if (quickSignature !== signature) {
+      quickSignature = signature;
+      box.replaceChildren(
+        text('strong', '質問'),
+        markdown(question.instruction),
+        text('strong', '回答'),
+        markdown(answer),
+      );
+    }
+  }
   renderRooms();
   renderDetail();
   renderResults();
@@ -1520,8 +1673,7 @@ function acceptState(next) {
   state = { ...state, ...next };
   const all = runs();
   const previousRunId = selectedRunId;
-  if (!manuallySelectedRun || !all.some((run) => run.id === selectedRunId))
-    selectedRunId = next.activeRunId || all[0]?.id || null;
+  selectedRunId = selectionAfterUpdate(all, selectedRunId, next.activeRunId);
   if (previousRunId !== selectedRunId) {
     selectedRoleId =
       roleOrder.find((id) => agentStatus(selectedRun(), id) === 'working') || 'commander';
@@ -1533,19 +1685,31 @@ function acceptState(next) {
     selectedRun().escalation.createdAt !== previousEscalation
   )
     selectedRoleId = 'commander';
-  if (!workspaceEdited && ui.project.value === '' && clean(next.workspaceRoot)) syncProjectChoice();
+  if (
+    !workspaceEdited &&
+    ui.project.value === '' &&
+    clean(next.workspaceRoot) &&
+    ui.workspace.value !== next.workspaceRoot
+  )
+    syncProjectChoice();
   render();
 }
 async function loadState() {
   if (requestInFlight) return;
   requestInFlight = true;
+  const selectionAtRequest = selectedRunId;
   try {
-    const response = await fetch('/api/state', { cache: 'no-store' });
+    const path = linkedRunId ? '/api/state?run=' + encodeURIComponent(linkedRunId) : '/api/state';
+    const response = await fetch(path, { cache: 'no-store' });
     if (!response.ok) throw new Error(`状態取得に失敗しました (${response.status})`);
     const next = await response.json();
+    // A poll started before submission may not include the newly selected run yet.
+    if (selectionAtRequest !== selectedRunId && !next.runs?.some((run) => run.id === selectedRunId))
+      return;
     if (!connected) token = null;
     connected = true;
     acceptState(next);
+    petLinks.resume();
     setConnection(true);
     if (formMessageSource === 'connection')
       setMessage('接続が戻りました。依頼を送れます。', 'success', 'default');
@@ -1735,6 +1899,25 @@ function lockForm(form, locked) {
   });
   renderAttachmentDraft(form.id === 'task-form' ? 'task' : 'followup');
 }
+let questionRefSignature;
+function updateQuestionRefs() {
+  const question = ui.taskKind.value === 'question';
+  $('question-ref-label').hidden = !question;
+  if (!question) return;
+  const eligible = runs().filter((item) => item.workspace === ui.workspace.value);
+  const key = JSON.stringify(eligible.map((item) => [item.id, item.instruction]));
+  if (key === questionRefSignature) return;
+  questionRefSignature = key;
+  const select = $('question-ref'),
+    previous = select.value;
+  select.replaceChildren(
+    new Option('参照しない', ''),
+    ...eligible.map(
+      (item) => new Option(item.instruction.slice(0, 80) + ' · ' + item.id.slice(0, 8), item.id),
+    ),
+  );
+  if (eligible.some((item) => item.id === previous)) select.value = previous;
+}
 function requestPayload() {
   const refs = [...$('project-history').querySelectorAll('input[data-history-id]:checked')]
     .map((check) => projectHistoryItems.find((item) => item.id === check.dataset.historyId))
@@ -1742,7 +1925,11 @@ function requestPayload() {
     .map(({ id, title, cwd }) => ({ id, title, cwd }));
   const setup = ui.taskKind.value === 'project-setup';
   return {
-    kind: setup ? 'project-setup' : 'ordinary',
+    kind: ui.taskKind.value,
+    ...(ui.taskKind.value === 'question' && $('question-ref').value
+      ? { questionRunId: $('question-ref').value }
+      : {}),
+    ...(draftCandidate ? { candidateId: draftCandidate.id } : {}),
     instruction: setup
       ? projectSetupInstruction({
           purpose: $('project-purpose').value,
@@ -1773,15 +1960,31 @@ ui.form.addEventListener('change', () => {
 });
 function showRequestReview(payload) {
   const setup = ui.taskKind.value === 'project-setup';
+  const question = payload.kind === 'question';
+  const selection = normalizeSelection(
+    payload.modelSelection,
+    payload.kind === 'question' ? '' : payload.instruction,
+  );
   const host = $('request-review');
   host.hidden = false;
   host.replaceChildren(
     text('p', '送信前の確認', 'eyebrow small'),
-    text('h2', 'この内容で依頼しますか？'),
+    text('h2', question ? 'この内容で質問しますか？' : 'この内容で依頼しますか？'),
   );
   const dl = text('dl', null, 'request-review-list');
   for (const [label, value] of [
-    ['対象プロジェクト', projectLabel(payload.projectId) || '指定フォルダー'],
+    ...(draftCandidate
+      ? [
+          [
+            '採用候補',
+            draftCandidate.title + ' · ' + draftCandidate.file + ' · ' + draftCandidate.line + '行',
+          ],
+        ]
+      : []),
+    ...(payload.questionRunId
+      ? [['参照するOffice履歴', $('question-ref').selectedOptions[0].textContent]]
+      : []),
+    ['対象プロジェクト', ui.project.selectedOptions[0]?.textContent || '指定フォルダー'],
     ['作業フォルダー', payload.workspace],
     ['元の入力', setup ? clean($('project-purpose').value) : payload.instruction],
     ...(setup
@@ -1803,14 +2006,27 @@ function showRequestReview(payload) {
       payload.requestContext.historyRefs.map((item) => `${item.title}（${item.id}）`).join('\n') ||
         '添付なし',
     ],
-    ['参加担当', '最初は指揮官。内容を確認し必要な担当のみを選定します。'],
+    [
+      '参加担当',
+      question
+        ? '指揮官が読み取りで回答して終了します。'
+        : '最初は指揮官。内容を確認し必要な担当のみを選定します。',
+    ],
+    [
+      '指揮官の起動指定',
+      selection.commander
+        ? `${selection.commander.model} / ${selection.commander.effort || '対応値から決定'}`
+        : 'GPT-6.3 Astra 固定',
+    ],
     [
       'AIへ渡る情報',
       '上記の入力・指定範囲と対象プロジェクトの資料。添付履歴はタイトル・ID・フォルダーのみ。担当の接続先は設定に従います。',
     ],
     [
       '編集できる担当',
-      '既存の実装担当のみ。その他の担当は読み取り。作業範囲への希望は指示として渡します。',
+      question
+        ? '全員読み取り専用'
+        : '既存の実装担当のみ。その他の担当は読み取り。作業範囲への希望は指示として渡します。',
     ],
   ]) {
     dl.append(text('dt', label), text('dd', value));
@@ -1824,7 +2040,11 @@ function showRequestReview(payload) {
     );
     host.append(details);
   }
-  const confirm = text('button', 'この内容でチームに依頼する', 'primary-button');
+  const confirm = text(
+    'button',
+    question ? '指揮官に質問する' : 'この内容でチームに依頼する',
+    'primary-button',
+  );
   confirm.type = 'button';
   confirm.addEventListener('click', () => {
     approvedRequest = JSON.stringify(payload);
@@ -1887,8 +2107,29 @@ ui.form.addEventListener('submit', async (event) => {
     return;
   }
   const payload = requestPayload();
+  if (payload.kind === 'question' && !state.capabilities?.questions) {
+    setMessage('質問を使うにはOfficeの更新・接続を確認してください。', 'error');
+    return;
+  }
+  if (
+    (payload.modelSelection ||
+      /[^\s。]{1,30}は\s*(?:GPT|Claude|[a-z][a-z0-9._-]+)/i.test(payload.instruction)) &&
+    !state.capabilities?.modelSelection
+  ) {
+    setMessage('モデル指定を使うにはAgent Officeを更新して再起動してください。', 'error');
+    return;
+  }
   if (payload.instruction.length > 20000) {
     setMessage('依頼文が20,000文字を超えています。入力を短くしてください。', 'error');
+    return;
+  }
+  try {
+    normalizeSelection(
+      payload.modelSelection,
+      payload.kind === 'question' ? '' : payload.instruction,
+    );
+  } catch (error) {
+    setMessage(error.message, 'error');
     return;
   }
   if (approvedRequest !== JSON.stringify(payload)) {
@@ -1901,14 +2142,19 @@ ui.form.addEventListener('submit', async (event) => {
   ui.submit.firstElementChild.textContent = '依頼を届けています…';
   setMessage('チームに依頼を届けています。');
   try {
-    const result = await mutate('/api/runs', 'POST', payload);
+    const result = await mutate(
+      payload.kind === 'question' ? '/api/questions' : '/api/runs',
+      'POST',
+      payload,
+    );
     const created = result.run || result;
     if (created?.id) {
       showingCurrentTeam = false;
       selectedRunId = created.id;
-      manuallySelectedRun = true;
     }
     ui.instruction.value = '';
+    $('quick-text').value = '';
+    clearCandidate();
     if (setup) {
       $('project-purpose').value = '';
       $('project-undecided-tech').value = '';
@@ -1920,9 +2166,8 @@ ui.form.addEventListener('submit', async (event) => {
     setMessage('依頼を受け付けました。進み具合を確認しています。', 'success');
     await loadState();
     experience?.navigate('office');
-    document
-      .querySelector('.office-section')
-      .scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (payload.kind !== 'question')
+      document.querySelector('.office-section').scrollIntoView({ block: 'start' });
   } catch (error) {
     setMessage(error.message || '依頼を送れませんでした。', 'error');
   } finally {
@@ -1933,50 +2178,66 @@ ui.form.addEventListener('submit', async (event) => {
 });
 ui.cancel.addEventListener('click', async () => {
   const run = selectedRun();
-  if (!run || cancelling) return;
-  cancelling = true;
-  renderRun();
+  if (!run || stoppingRuns.has(run.id)) return;
+  stoppingRuns.add(run.id);
+  render();
   try {
     await mutate(`/api/runs/${encodeURIComponent(run.id)}/cancel`, 'POST');
-    stoppingRuns.add(run.id);
-    render();
     setMessage('中止を受け付けました。', 'success');
     await loadState();
   } catch (error) {
+    stoppingRuns.delete(run.id);
+    render();
     setMessage(error.message || '中止できませんでした。', 'error');
-  } finally {
-    cancelling = false;
-    renderRun();
   }
 });
 
+function canContinue(run) {
+  return (
+    connected &&
+    state.runtime?.available !== false &&
+    state.capabilities?.continuation === true &&
+    !followupSubmitting &&
+    !!run &&
+    !deskTarget(run, runs()).answered &&
+    !continuationBlocked(state, run)
+  );
+}
+
 function renderFollowup() {
   const run = selectedRun();
-  const active =
-    Boolean(state.activeRunId) ||
-    runs().some((item) => ['running', 'queued'].includes(item.status));
   const supported = state.capabilities?.continuation === true;
-  const unavailable = !connected || state.runtime?.available === false || !supported;
   const button = $('open-followup');
-  button.hidden = !run;
-  button.disabled = unavailable || active || followupSubmitting;
+  button.hidden = !run || !!run.archived;
+  button.disabled = !canContinue(run);
   $('followup-note').textContent = !run
     ? ''
-    : !supported
-      ? '引き継ぎ機能はアプリ更新後に利用できます。'
-      : active
-        ? '実行中は直接割り込めません。完了を待つか、中止してから修正・追加を依頼してください。'
-        : '新しい依頼フォームと違い、前の要件と成果を覚えた状態で続けられます。';
+    : run.archived
+      ? 'アーカイブした依頼の記録です。'
+      : !supported
+        ? '引き継ぎ機能はアプリ更新後に利用できます。'
+        : continuationBlocked(state, run)
+          ? '実行中の依頼と重なるため、終了後に続きを依頼できます。'
+          : '新しい依頼フォームと違い、前の要件と成果を覚えた状態で続けられます。';
   const source = runs().find((item) => item.id === followupSourceId);
-  $('submit-followup').disabled = followupSubmitting || unavailable || active || !source;
+  $('submit-followup').disabled = !canContinue(source);
   $('submit-followup').textContent = followupSubmitting
     ? '引き継いでいます…'
     : '引き継いで依頼する';
   $('close-followup').disabled = followupSubmitting;
   $('followup-instruction').disabled = followupSubmitting;
-  if (source)
-    $('followup-source').textContent =
-      `引き継ぎ元：${source.instruction}\n対象：${source.workspace}`;
+  if (source) {
+    const question = source.escalation?.status === 'awaiting_user' && questionText(source);
+    $('followup-source').textContent = question
+      ? `${progress(source)}　${question}\n対象　${runProjectLabel(source)}`
+      : `引き継ぎ元：${source.instruction}\n対象：${source.workspace}`;
+    document.querySelector('label[for="followup-instruction"]').textContent = question
+      ? '確認への回答'
+      : '修正・追加したいこと';
+    $('followup-instruction').placeholder = question
+      ? '上の質問への回答を入力してください'
+      : '例　前回指摘された入力エラーを修正し、スマホ表示も確認してください。';
+  }
   $('followup-inherited').textContent = source?.attachments?.length
     ? `引き継ぐ添付：${source.attachments.map(attachmentLabel).join(' ／ ')}`
     : '引き継ぐ添付：なし';
@@ -1988,6 +2249,8 @@ $('open-followup').addEventListener('click', () => {
   if (followupSourceId) followupDrafts.set(followupSourceId, $('followup-instruction').value);
   if (followupSourceId)
     followupAttachmentDrafts.set(followupSourceId, [...attachmentDrafts.followup]);
+  approvedFollowup = null;
+  $('followup-review')?.remove();
   followupSourceId = run.id;
   $('followup-instruction').value = followupDrafts.get(run.id) || '';
   attachmentDrafts.followup = [...(followupAttachmentDrafts.get(run.id) || [])];
@@ -2013,11 +2276,34 @@ $('followup-form').addEventListener('submit', async (event) => {
     return;
   }
   const instruction = clean($('followup-instruction').value);
+  if (
+    /[^\s。]{1,30}は\s*(?:GPT|Claude|[a-z][a-z0-9._-]+)/i.test(instruction) &&
+    !state.capabilities?.modelSelection
+  ) {
+    $('followup-message').textContent =
+      'モデル指定を使うにはAgent Officeを更新して再起動してください。';
+    return;
+  }
   if (!instruction) return;
+  let followupSelection;
+  try {
+    followupSelection = normalizeSelection(
+      undefined,
+      runs().find((item) => item.id === followupSourceId)?.kind === 'question' ? '' : instruction,
+    );
+  } catch (error) {
+    $('followup-message').textContent = error.message;
+    return;
+  }
   const sourceId = followupSourceId;
+  const sourceRun = runs().find((item) => item.id === sourceId);
+  if (!sourceRun) return;
+  const target = deskTarget(sourceRun, runs());
   const fingerprint = JSON.stringify({
+    target,
     sourceId,
     instruction,
+
     attachments: uploadPayload('followup'),
   });
   if (approvedFollowup !== fingerprint) {
@@ -2031,6 +2317,10 @@ $('followup-form').addEventListener('submit', async (event) => {
       text('p', source?.rootInstruction || source?.instruction),
       text('h4', '今回の修正・追加'),
       text('p', instruction),
+      text(
+        'p',
+        `指揮官の起動指定：${followupSelection.commander?.model || 'GPT-6.3 Astra 固定'}${followupSelection.commander?.effort ? ` / ${followupSelection.commander.effort}` : ''}`,
+      ),
       text('h4', '引き継ぐ対象'),
       text('p', source?.workspace),
       text('h4', '添付'),
@@ -2043,7 +2333,9 @@ $('followup-form').addEventListener('submit', async (event) => {
       ),
       text(
         'p',
-        '元の完了条件・担当成果・指摘を引き継ぎ、新しい依頼として開始します。参加担当は指揮官が改めて選びます。',
+        source?.kind === 'question'
+          ? '指揮官が前回の回答を引き継ぎ、読み取りで回答します。'
+          : '元の完了条件・担当成果・指摘を引き継ぎ、新しい依頼として開始します。参加担当は指揮官が改めて選びます。',
       ),
     );
     const confirm = text('button', '確認して続きを依頼する', 'primary-button');
@@ -2059,27 +2351,58 @@ $('followup-form').addEventListener('submit', async (event) => {
   }
   approvedFollowup = null;
   followupSubmitting = true;
+  const pendingKey = 'office.followup.' + sourceId;
   lockForm($('followup-form'), true);
   renderFollowup();
   try {
-    const result = await mutate('/api/runs', 'POST', {
-      instruction,
-      continueFromRunId: sourceId,
-      attachments: uploadPayload('followup'),
-    });
+    const followupUrl =
+      runs().find((run) => run.id === sourceId)?.kind === 'question'
+        ? '/api/questions'
+        : '/api/runs';
+    const pending = localStorage.getItem(pendingKey);
+    const requestId = pending || crypto.randomUUID();
+    localStorage.setItem(pendingKey, requestId);
+    const result = pending
+      ? await mutate('/api/desk/receipt', 'POST', { requestId })
+      : await mutate(followupUrl, 'POST', {
+          requestId,
+          target,
+          instruction,
+          continueFromRunId: sourceId,
+          attachments: uploadPayload('followup'),
+        });
+    localStorage.removeItem(pendingKey);
+    if (!result.id) throw Error('前回分は未受付です。もう一度内容を確認してください。');
     showingCurrentTeam = false;
     selectedRunId = result.id;
-    manuallySelectedRun = true;
     followupDrafts.delete(sourceId);
     followupAttachmentDrafts.delete(sourceId);
     $('followup-instruction').value = '';
+
     attachmentDrafts.followup.length = 0;
     renderAttachmentDraft('followup');
     $('followup-form').hidden = true;
     followupSourceId = null;
     await loadState();
   } catch (error) {
-    $('followup-message').textContent = error.message || '引き継ぎに失敗しました。';
+    let message = error.message || '引き継ぎに失敗しました。';
+    const requestId = localStorage.getItem(pendingKey);
+    if (requestId) {
+      try {
+        const receipt = await mutate('/api/desk/receipt', 'POST', { requestId });
+        localStorage.removeItem(pendingKey);
+        if (receipt.id) {
+          message = '受付済みです。実行 ' + receipt.id;
+          followupDrafts.delete(sourceId);
+          $('followup-instruction').value = '';
+          await loadState();
+        }
+      } catch {
+        message += '　受付状況が不明です。次の確認では受付結果だけを照合します。';
+      }
+    }
+    $('followup-review')?.remove();
+    $('followup-message').textContent = message;
   } finally {
     followupSubmitting = false;
     lockForm($('followup-form'), false);
@@ -2087,61 +2410,96 @@ $('followup-form').addEventListener('submit', async (event) => {
   }
 });
 
-function ensureOfficeScene() {
-  const signature = `${roleOrder.join(',')}:${renderMode}`;
-  if (officeScene && signature === sceneSignature) return;
-  officeScene?.dispose();
-  sceneSignature = signature;
-  officeScene = createOfficeScene($('office-scene'), {
-    forceWebGL: renderMode === 'webgl2',
-    extraAgents: roleOrder.filter((id) => !baseRoleOrder.includes(id)).map((id) => role(id)),
-    onSelect(id) {
-      selectedRoleId = id;
-      experience?.navigate('work');
-      renderRooms();
-      renderOfficeScene();
-      renderDetail();
-      renderResults();
-      if (window.innerWidth <= 1050)
-        ui.detail.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    },
-  });
+const renderHandoffs = mountHandoffs($('handoffs'), {
+  role,
+  avatars,
+  selectTask: (id) => experience?.selectTalkTask(id),
+});
+const refreshExpedition = mountExpedition({
+  mutate,
+  busy: () => !!state.activeRunId,
+  draft(item) {
+    ui.taskKind.value = 'ordinary';
+    ui.taskKind.dispatchEvent(new Event('change', { bubbles: true }));
+    ui.instruction.value = item.title;
+    ui.instruction.dispatchEvent(new Event('input', { bubbles: true }));
+    draftCandidate = item;
+    $('candidate-draft').hidden = false;
+    $('candidate-draft').replaceChildren(
+      text('strong', '探検隊の採用候補：' + item.title),
+      text('p', item.file + ' · ' + item.line + '行。対象と依頼文を確認して開始してください。'),
+    );
+    const detach = text('button', '候補との関連を外す', 'text-button');
+    detach.type = 'button';
+    detach.onclick = clearCandidate;
+    $('candidate-draft').append(detach);
+    experience.navigate('new-task');
+  },
+  openRun(id) {
+    if (!runs().some((item) => item.id === id)) {
+      $('expedition-message').textContent =
+        '開始済みの依頼ID：' + id + '（最近の依頼の表示範囲外）';
+      return;
+    }
+    showingCurrentTeam = false;
+    selectedRunId = id;
+    render();
+    experience.navigate('work');
+  },
+});
+function clearCandidate() {
+  draftCandidate = null;
+  approvedRequest = null;
+  $('candidate-draft').hidden = true;
+  $('request-review').hidden = true;
 }
-function renderOfficeScene() {
-  ensureOfficeScene();
-  const run = selectedRun();
-  officeScene.update(
-    roleOrder.map((id) => {
-      const info = role(id);
-      const status = agentStatus(run, id);
-      const speech = officeSpeech(run, {
-        id,
-        status,
-        message: agentMessage(run, id),
-        verdict: agent(run, id)?.result?.verdict,
-        runStatus: run?.status,
-      });
-      return {
-        id,
-        name: info.name,
-        title: info.title,
-        status: speech.tone === 'blocked' ? 'blocked' : status,
-        message: `${speech.label}：${speech.message}`,
-      };
-    }),
-    {
-      motion: document.documentElement.dataset.motion !== 'off',
-      connected: connected && state.runtime?.available !== false,
-      selectedId: selectedRoleId,
-      consultingRoleId: escalationView(run)?.visitor || null,
-    },
-  );
-  const runEvent = run?.events?.at(-1)?.at;
-  $('office-state-caption').textContent =
-    `担当状態：${!connected ? '接続未確認' : roleOrder.filter((id) => agentStatus(run, id) === 'working').length ? '作業中' : run?.status === 'completed' ? '報告済み・待機' : run?.status === 'needs_attention' ? '対応待ち' : '待機'} ／ 最終受信：${runEvent ? displayDate(runEvent) : '記録なし'} ／ 描画方式：${renderMode === 'webgl2' ? 'WebGL2を指定中（実際の方式は3D画面内に表示）' : '自動選択（実際の方式は3D画面内に表示）'}`;
+function syncQuickTarget() {
+  updateQuestionRefs();
+  const quick = $('quick-project');
+  if (quick.innerHTML !== ui.project.innerHTML) quick.innerHTML = ui.project.innerHTML;
+  quick.value = ui.project.value;
+  $('quick-workspace').readOnly = ui.workspace.readOnly;
+  if ($('quick-workspace').value !== ui.workspace.value)
+    $('quick-workspace').value = ui.workspace.value;
 }
-window.addEventListener('pagehide', () => officeScene?.dispose(), { once: true });
-mountSettings({
+$('quick-kind').addEventListener('change', () => {
+  ui.taskKind.value = $('quick-kind').value;
+  ui.taskKind.dispatchEvent(new Event('change', { bubbles: true }));
+});
+$('quick-project').addEventListener('change', () => {
+  ui.project.value = $('quick-project').value;
+  ui.project.dispatchEvent(new Event('change', { bubbles: true }));
+});
+$('quick-workspace').addEventListener('input', () => {
+  ui.workspace.value = $('quick-workspace').value;
+  ui.workspace.dispatchEvent(new Event('input', { bubbles: true }));
+});
+ui.workspace.addEventListener('input', syncQuickTarget);
+$('quick-text').addEventListener('input', () => {
+  ui.instruction.value = $('quick-text').value;
+  ui.instruction.dispatchEvent(new Event('input', { bubbles: true }));
+});
+ui.instruction.addEventListener('input', () => {
+  $('quick-text').value = ui.instruction.value;
+});
+$('quick-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  clearCandidate();
+  ui.taskKind.value = $('quick-kind').value;
+  ui.taskKind.dispatchEvent(new Event('change', { bubbles: true }));
+  experience.navigate('new-task');
+  ui.form.requestSubmit();
+});
+document.documentElement.toggleAttribute('data-paused', document.hidden);
+document.addEventListener('visibilitychange', () => {
+  document.documentElement.toggleAttribute('data-paused', document.hidden);
+  if (!document.hidden) {
+    render();
+    void loadState();
+    void refreshExpedition();
+  }
+});
+const openConfirmations = mountSettings({
   mutate,
   onSaved: async () => {
     showingCurrentTeam = true;
@@ -2149,6 +2507,10 @@ mountSettings({
   },
 });
 experience = createExperience({
+  pageChanged(page) {
+    if (page === 'expedition') void refreshExpedition();
+    if (page === 'office') renderHandoffs(selectedRun(), connected);
+  },
   run: selectedRun,
   roles: () => roleOrder.map(role),
   role,
@@ -2161,7 +2523,7 @@ experience = createExperience({
   workflow: () => workflowView(selectedRun(), connected && state.runtime?.available !== false),
   mutate,
   refresh: loadState,
-  canContinue: () => connected && state.capabilities?.continuation && !state.activeRunId,
+  canContinue: () => canContinue(selectedRun()),
   followup: () => {
     experience.navigate('work');
     $('open-followup').click();
@@ -2169,8 +2531,46 @@ experience = createExperience({
   },
 });
 $('open-followup').addEventListener('click', () => experience.navigate('work'), { capture: true });
+const petLinks = petNavigation({
+  automation: openConfirmations,
+  navigate: (page) => experience.navigate(page),
+  select(id) {
+    if (!runs().some((run) => run.id === id)) return false;
+    showingCurrentTeam = false;
+    selectedRunId = id;
+    selectedRoleId =
+      roleOrder.find((key) => agentStatus(selectedRun(), key) === 'working') || 'commander';
+    render();
+    return true;
+  },
+  refresh: loadState,
+  focus: () => ui.instruction.focus(),
+  settings: () => document.querySelector('.settings-dialog'),
+  unavailable: () =>
+    window.alert('対象の依頼を読み込めませんでした。接続と履歴を確認してください。'),
+});
+const refreshTimes = mountTimes({ mutate, text });
+void refreshTimes();
+window.addEventListener('focus', () => void refreshTimes());
+window.addEventListener('office-pet', (event) => {
+  if (event.detail?.target === 'times') void refreshTimes(true);
+  else petLinks.open(event.detail);
+});
+document.addEventListener(
+  'click',
+  (event) => {
+    if (!event.target.closest('.settings-dialog')) petLinks.cancel();
+  },
+  true,
+);
+window.addEventListener('hashchange', petLinks.cancel);
 updateMotionSetting();
 render();
 loadProjects();
 loadState();
-window.setInterval(loadState, 2000);
+window.setInterval(() => {
+  if (document.hidden) return;
+  void loadState();
+  void refreshExpedition();
+  void refreshTimes();
+}, 2000);

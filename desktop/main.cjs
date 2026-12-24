@@ -1,6 +1,17 @@
-const { app, BrowserWindow, dialog, Menu, nativeImage, session, shell, Tray } = require('electron');
+const {
+  screen,
+  app,
+  BrowserWindow,
+  dialog,
+  Menu,
+  nativeImage,
+  session,
+  shell,
+  Tray,
+} = require('electron');
 const { existsSync, readFileSync } = require('node:fs');
 const path = require('node:path');
+const { createCompanions, recoverRenderer } = require('./companions.cjs');
 const { ensureServer } = require('./runtime.cjs');
 const {
   isAppUrl,
@@ -18,6 +29,7 @@ app.setName(APP_NAME);
 
 let window = null;
 let tray = null;
+let companions = null;
 let server = null;
 let origin = null;
 let quitting = false;
@@ -56,6 +68,21 @@ function showWindow() {
   window.show();
   window.focus();
   app.focus({ steal: true });
+}
+
+// Runs in the Office SPA. Keep the document and all draft fields intact.
+function navigateFromPets(target, runId) {
+  // Office can select a cached run by ID even if its next request fails.
+  window.dispatchEvent(new CustomEvent('office-pet', { detail: { target, runId } }));
+}
+
+function openFromPets(target, runId) {
+  showWindow();
+  const contents = window.webContents;
+  if (!isAppUrl(contents.getURL(), origin)) return;
+  void contents
+    .executeJavaScript(`(${navigateFromPets})(${JSON.stringify(target)}, ${JSON.stringify(runId)})`)
+    .catch((error) => dialog.showErrorBox('画面を開けませんでした', error.message));
 }
 
 async function drainRunSelection() {
@@ -125,6 +152,46 @@ function refreshTrayMenu() {
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: 'Agent Office を開く', click: showWindow },
+      ...(companions
+        ? [
+            {
+              label: 'デスクトップの表示',
+              submenu: [
+                ...[
+                  ['work', '仕事内容を表示'],
+                  ['counts', '件数のみ'],
+                  ['hidden', '全員非表示'],
+                ].map(([value, label]) => ({
+                  label,
+                  type: 'radio',
+                  checked: companions.mode === value,
+                  click: () => companions.setMode(value),
+                })),
+                { type: 'separator' },
+                {
+                  label: 'メモリ使用量を表示',
+                  type: 'checkbox',
+                  checked: companions.showMemory,
+                  click: (item) => companions.setShowMemory(item.checked),
+                },
+              ],
+            },
+            {
+              label: 'AI社員の表示先',
+              submenu: screen.getAllDisplays().map((d, i) => ({
+                type: 'radio',
+                checked: d.id === companions.displayId,
+                label:
+                  i +
+                  1 +
+                  ' · ' +
+                  (d.label || 'ディスプレイ') +
+                  (d.id === screen.getPrimaryDisplay().id ? '（メイン）' : ''),
+                click: () => companions.moveTo(d.id),
+              })),
+            },
+          ]
+        : []),
       { label: 'ブラウザーで開く', enabled: Boolean(origin), click: () => openExternal(origin) },
       { label: '閉じてもバックグラウンドで動作', enabled: false },
       { type: 'separator' },
@@ -173,7 +240,7 @@ async function createWindow() {
     height: 940,
     minWidth: 920,
     minHeight: 680,
-    show: !SMOKE_TEST,
+    show: !SMOKE_TEST && !process.argv.includes('--pets-only'),
     backgroundColor: '#f7f5ed',
     webPreferences: {
       contextIsolation: true,
@@ -263,7 +330,10 @@ app.on('before-quit', (event) => {
   }
 });
 app.on('window-all-closed', () => {});
-app.on('activate', showWindow);
+app.on('activate', () => {
+  if (!BrowserWindow.getAllWindows().some((w) => w.isVisible() && w.getTitle() === 'モカへの手紙'))
+    showWindow();
+});
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -301,6 +371,48 @@ if (!app.requestSingleInstanceLock()) {
       pendingRunId = null;
       await window.loadURL(initialRunId ? officeRunUrl(origin, initialRunId) : origin);
       pageReady = true;
+      if (!SMOKE_TEST) {
+        recoverRenderer(
+          window.webContents,
+          () => {
+            pageReady = false;
+          },
+          () => {
+            if (!quitting)
+              dialog.showErrorBox(
+                '画面の自動復旧を停止しました',
+                'Agent Office の画面を再読み込みしてください。',
+              );
+          },
+        );
+        window.webContents.on('did-finish-load', () => {
+          pageReady = true;
+          void drainRunSelection();
+        });
+        const letter = require('./letter.cjs').createLetter({
+          origin,
+          root,
+          displayId: () => companions.displayId,
+          isQuitting: () => quitting,
+        });
+        companions = createCompanions({
+          origin,
+          office: window,
+          open: (target, id) =>
+            ['new', 'list', 'work', 'results', 'consultation'].includes(target)
+              ? letter({ target, id })
+              : openFromPets(target, id),
+          closeDetails: () => letter.close(),
+          refresh: refreshTrayMenu,
+        });
+        if (process.argv.includes('--pets-secondary')) {
+          const external = screen
+            .getAllDisplays()
+            .find((d) => d.id !== screen.getPrimaryDisplay().id);
+          if (external) companions.moveTo(external.id);
+        }
+        refreshTrayMenu();
+      }
       void drainRunSelection();
       if (SMOKE_TEST) {
         window.close();

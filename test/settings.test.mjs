@@ -103,6 +103,62 @@ test('settings reject malformed core IDs, duplicate IDs, flags, and excessive ag
   });
 });
 
+test('standard automatic runs use the saved commander and per-request specialist choices', async (t) => {
+  const { dir, store } = fixture(t);
+  const settings = store.get();
+  const commander = settings.agents.find((agent) => agent.id === 'commander');
+  commander.model = 'gpt-6.3-astra';
+  commander.effort = 'xhigh';
+  settings.agents.push(custom('custom_domain'));
+  const saved = store.save(settings);
+  const assignments = ['researcher', 'custom_domain'].map((roleId) => ({
+    roleId,
+    reason: '専門的な確認を行う',
+    instruction: '調査結果をまとめる',
+    model: 'gpt-6.2-astra',
+    effort: 'medium',
+    modelReason: '今回の確認に必要なモデルと強度',
+    constraintIds: [],
+  }));
+  const calls = [];
+  const office = new Office({
+    dataDir: dir,
+    workspaceRoot: dir,
+    runtime: {},
+    getSettings: () => store.get(),
+    getModelCatalog: () => ({
+      provider: 'codex',
+      source: 'test catalog',
+      fetchedAt: '2026-12-15T00:00:00Z',
+      cliVersion: 'test',
+      models: [{ id: 'gpt-6.2-astra', efforts: ['medium'] }],
+    }),
+    runner: async ({ role, schemaFile }) => {
+      calls.push([role.id, role.model, role.effort]);
+      return schemaFile === 'dispatch.schema.json'
+        ? { ...pass, verification: [], dispatch: { summary: '担当選定', assignments } }
+        : { ...pass, verification: [] };
+    },
+  });
+  const run = office.start({ instruction: '専門確認', workspace: dir, mode: 'standard' });
+  await run.promise;
+  assert.equal(run.selectionMode, 'auto');
+  assert.equal(run.status, 'completed');
+  assert.deepEqual(run.modelSelection, { commander: null, constraints: [] });
+  assert.deepEqual(calls, [
+    ['commander', 'gpt-6.3-astra', 'xhigh'],
+    ['researcher', 'gpt-6.2-astra', 'medium'],
+    ['custom_domain', 'gpt-6.2-astra', 'medium'],
+    ['commander', 'gpt-6.3-astra', 'xhigh'],
+  ]);
+  for (const assignment of assignments) {
+    const selection = run.agents[assignment.roleId].modelSelection;
+    assert.equal(selection.source, 'commander');
+    assert.deepEqual(selection.constraintIds, []);
+  }
+  assert.deepEqual(new SettingsStore({ dataDir: dir }).get(), saved);
+});
+
 test('run snapshots edited roles and uses custom planning before implementation', async (t) => {
   const { dir, store } = fixture(t);
   const value = store.get();

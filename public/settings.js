@@ -1,3 +1,4 @@
+import { mountAutomation } from './project-automation.js';
 // Settings are edited as a draft; live task updates never overwrite form inputs.
 const duties = {
   commander: [
@@ -58,9 +59,9 @@ export function mountSettings({ mutate, onSaved }) {
   dialog.className = 'settings-dialog settings-dialog-v2';
   dialog.setAttribute('aria-labelledby', 'settings-title');
   dialog.innerHTML = `<header class="settings-header"><div><h2 id="settings-title">設定</h2><p>接続と担当の設定を確認します。</p></div><button type="button" id="settings-close" aria-label="設定を閉じる">閉じる</button></header>
-    <nav class="settings-jumps" aria-label="設定の項目"><a href="#agents-settings-title">仲間と役割</a><a href="#skills-settings-title">Officeスキル</a><a href="#providers-title">AIとの接続</a><a href="#global-proposal-title">Codex Globalの確認</a></nav>
+    <nav class="settings-jumps" aria-label="設定の項目"><a href="#agents-settings-title">仲間と役割</a><a href="#skills-settings-title">Officeスキル</a><a href="#providers-title">AIとの接続</a><a href="#automation-title">プロジェクト自動処理</a><button type="button" id="expedition-settings">探検隊の設定</button><a href="#global-proposal-title">Codex Globalの確認</a></nav>
     <section class="settings-panel" aria-labelledby="agents-settings-title"><div class="settings-section-heading"><div><h3 id="agents-settings-title">仲間と役割 <span id="agent-count"></span></h3></div><span id="settings-dirty-badge" class="settings-badge" aria-live="polite">読み込み中</span></div>
-      <p>役割の案内を確認し、名前・役職・説明を編集できます。モデルなどの設定は担当ごとの詳細から変更できます。</p>
+      <p>名前・役職・説明と、AIの接続先や担当への追加指示を編集できます。</p>
       <div class="settings-team"><nav id="settings-agent-list" aria-label="編集するエージェント"></nav><form id="agent-editor"></form></div>
       <div class="settings-add-row"><button type="button" id="agent-add">＋ 仲間を追加</button><span>追加担当は読み取り専用の計画・レビューに参加します。最大20人。</span></div>
     </section>
@@ -72,12 +73,25 @@ export function mountSettings({ mutate, onSaved }) {
       <details id="global-proposal"><summary>Officeから反映する候補を見る</summary><p>以下はOfficeの入力内容です。Globalの実ファイルとの差分ではありません。</p><div id="global-proposal-list" class="settings-global-list"></div><p>Codex接続の担当のみが対象です。共通のAGENTS.mdは含めません。</p></details>
       <button type="button" disabled aria-describedby="global-unavailable">Codex Globalへ適用</button><p id="global-unavailable" class="settings-footnote">確認用です。実ファイルの確認、競合解決、バックアップと復元の準備が必要なため、書き込みは行いません。</p>
     </section>
+    <section class="settings-panel automation-settings" aria-labelledby="automation-title">
+      <h3 id="automation-title">プロジェクト自動処理</h3>
+      <label>対象プロジェクト <select aria-label="自動処理の対象プロジェクト"><option value="">プロジェクトを選択</option></select></label>
+      <button type="button" data-refresh>再読み込み</button>
+      <p data-info></p><p role="status" aria-live="polite"></p>
+      <form hidden></form>
+      <h4>処理履歴</h4><ul></ul>
+    </section>
     <footer class="settings-footer"><span id="settings-message" role="status" aria-live="polite"></span><button type="button" id="settings-save" class="primary-button" disabled>設定を保存</button></footer>`;
   document.body.append(dialog);
+  const automationPanel = dialog.querySelector('.automation-settings');
+  const openAutomation = mountAutomation(automationPanel, mutate);
   const settingsLinks = [...dialog.querySelectorAll('.settings-jumps a')];
   const settingsPanels = [...dialog.querySelectorAll('.settings-panel')];
-  function showSettingsPanel(link, focus = false) {
+  function showSettingsPanel(link, focus = false, projectId) {
     const target = dialog.querySelector(link.getAttribute('href'));
+    const automationSelected = target.id === 'automation-title';
+    dialog.querySelector('.settings-footer').hidden = automationSelected;
+    if (automationSelected) void openAutomation(projectId);
     for (const panel of settingsPanels) panel.hidden = panel !== target.closest('.settings-panel');
     for (const item of settingsLinks)
       item.setAttribute('aria-current', item === link ? 'page' : 'false');
@@ -108,7 +122,6 @@ export function mountSettings({ mutate, onSaved }) {
   let selectedSkill = null;
   let saving = false;
   let providerBusy = false;
-  let advancedOpen = false;
   const dirty = () => draft && saved && JSON.stringify(draft) !== JSON.stringify(saved);
   const message = (value, error = false) => {
     $('settings-message').textContent = value;
@@ -180,6 +193,16 @@ export function mountSettings({ mutate, onSaved }) {
       button.type = 'button';
       button.setAttribute('aria-pressed', String(agent.id === selected));
       button.append(text('strong', agent.name), text('span', agent.title));
+      button.append(
+        text(
+          'span',
+          agent.id === 'commander'
+            ? `登録モデル ${agent.model} · 推論強度 ${agent.effort}`
+            : agent.provider === 'claude'
+              ? 'Claude Code · 自動選定の対象外'
+              : 'モデル・推論強度は依頼ごとに指揮官が選定',
+        ),
+      );
       if (agent.id.startsWith('custom_')) button.append(text('small', '追加担当'));
       button.addEventListener('click', () => {
         selected = agent.id;
@@ -198,6 +221,11 @@ export function mountSettings({ mutate, onSaved }) {
       type === 'textarea' ? 'textarea' : options ? 'select' : 'input',
     );
     input.name = key;
+    if (
+      agent.id === 'commander' &&
+      ['model', 'effort', 'provider', 'useModeDefaults'].includes(key)
+    )
+      input.disabled = true;
     input.id = 'agent-setting-' + key;
     if (type === 'checkbox') {
       input.type = 'checkbox';
@@ -229,7 +257,11 @@ export function mountSettings({ mutate, onSaved }) {
         agent.effort = 'high';
         renderEditor();
       }
-      if (['name', 'title'].includes(key)) renderList();
+      if (
+        ['name', 'title', 'provider'].includes(key) ||
+        (agent.id === 'commander' && ['model', 'effort'].includes(key))
+      )
+        renderList();
       changed();
     });
     return wrap;
@@ -259,9 +291,11 @@ export function mountSettings({ mutate, onSaved }) {
   }
   function renderEditor() {
     const editor = $('agent-editor');
+    const previousDetails = editor.querySelector('.settings-advanced');
     editor.replaceChildren();
     const agent = draft?.agents.find((item) => item.id === selected);
     if (!agent) return;
+    const commander = agent.id === 'commander';
     const head = text('div', '', 'settings-editor-head');
     const heading = text('div');
     heading.append(
@@ -281,7 +315,53 @@ export function mountSettings({ mutate, onSaved }) {
       });
       head.append(remove);
     }
-    editor.append(head, renderDuty(agent));
+    editor.append(head);
+    const modelSettings = document.createElement('details');
+    modelSettings.className = 'settings-advanced';
+    modelSettings.dataset.roleId = agent.id;
+    modelSettings.open =
+      previousDetails?.dataset.roleId === agent.id ? previousDetails.open : commander;
+    modelSettings.append(
+      text('summary', commander ? 'GPT-6.3 Astra 固定' : '詳細設定（旧固定工程用）'),
+      text(
+        'p',
+        commander
+          ? '指揮官が仕事ごとに担当者とモデルを選びます。'
+          : 'APIで参加担当を指定する旧固定工程で使う登録値です。',
+      ),
+    );
+    const modelFields = text('div', '', 'settings-fields');
+    modelFields.append(
+      field(agent, 'model', commander ? '登録モデル' : '固定モデル', {
+        maxLength: 80,
+        hint: '接続先で使えるモデル名を指定します。利用可否は実行時に確認します。',
+      }),
+      field(agent, 'effort', commander ? '登録推論強度' : '固定の推論強度', {
+        options: (agent.provider === 'claude'
+          ? ['low', 'medium', 'high', 'max']
+          : ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']
+        ).map((value) => [value, value]),
+      }),
+    );
+    if (!commander && agent.provider === 'codex')
+      modelFields.append(
+        field(agent, 'useModeDefaults', '依頼の進め方に合わせてモデル・推論強度を調整', {
+          type: 'checkbox',
+          hint: 'オンの場合、依頼の進め方によって上の値が変わることがあります。',
+        }),
+      );
+    modelSettings.append(modelFields);
+    editor.append(
+      commander
+        ? modelSettings
+        : text(
+            'p',
+            agent.provider === 'claude'
+              ? 'Claude Codeのモデル候補を確認できないため、通常の自動選定ではこの担当を割り当てられません。'
+              : '通常の自動選定では、指揮官が依頼ごとにモデル・推論強度を選びます。',
+          ),
+      renderDuty(agent),
+    );
     const basic = text('div', '', 'settings-fields');
     basic.append(
       field(agent, 'name', '名前', { maxLength: 80 }),
@@ -290,6 +370,40 @@ export function mountSettings({ mutate, onSaved }) {
         type: 'textarea',
         maxLength: 1000,
         hint: '次の依頼から担当に渡す説明です。',
+      }),
+      field(agent, 'provider', '利用するAI', {
+        options: [
+          ['codex', 'Codex'],
+          ['claude', 'Claude Code'],
+        ],
+        hint: commander
+          ? '指揮官はCodexで起動します。'
+          : '接続先を変更すると、旧固定工程用のモデル・推論強度も接続先の既定値に切り替わります。',
+      }),
+    );
+    if (agent.id.startsWith('custom_'))
+      basic.append(
+        field(agent, 'stage', '参加する工程', {
+          options: [
+            ['planning', '実装前の専門担当（読み取り専用）'],
+            ['review', '追加レビュー（読み取り専用）'],
+          ],
+        }),
+        field(agent, 'enabled', '新しい依頼に参加する', { type: 'checkbox' }),
+      );
+    if (agent.provider === 'claude')
+      basic.append(
+        text(
+          'p',
+          'Claude接続では読み取り・編集ツールのみ使います。コマンド実行やブラウザ検証を必要とする仕事は、この接続では行えません。',
+          'settings-capability-note',
+        ),
+      );
+    basic.append(
+      field(agent, 'instructions', 'この担当への追加指示', {
+        type: 'textarea',
+        maxLength: 8000,
+        hint: '共通ルールとは別の、担当だけに渡す指示です。空欄なら追加指示はありません。',
       }),
     );
     editor.append(basic);
@@ -330,78 +444,17 @@ export function mountSettings({ mutate, onSaved }) {
     }
     if (!(draft.skills || []).length)
       skills.append(text('p', 'スキル定義はまだありません。下のOfficeスキル欄で作成できます。'));
-    editor.append(skills);
-    const advanced = document.createElement('details');
-    advanced.className = 'settings-advanced';
-    advanced.open = advancedOpen;
-    advanced.addEventListener('toggle', () => {
-      advancedOpen = advanced.open;
-    });
-    advanced.append(text('summary', '詳細設定 · AI、モデル、推論、追加指示'));
-    const grid = text('div', '', 'settings-fields');
-    grid.append(
-      field(agent, 'provider', '利用するAI', {
-        options: [
-          ['codex', 'Codex'],
-          ['claude', 'Claude Code'],
-        ],
-      }),
-      field(agent, 'model', 'モデル名', {
-        maxLength: 80,
-        hint: '接続先で使えるモデル名を指定します。利用可否は実行時に確認します。',
-      }),
-    );
-    grid.append(
-      field(agent, 'effort', '推論の強さ', {
-        options: (agent.provider === 'claude'
-          ? ['low', 'medium', 'high', 'max']
-          : ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']
-        ).map((value) => [value, value]),
-      }),
-    );
-    if (agent.provider === 'codex')
-      grid.append(
-        field(agent, 'useModeDefaults', '依頼の進め方に合わせてモデル・推論強度を調整', {
-          type: 'checkbox',
-          hint: 'オンの場合、依頼の進め方によって上の値が変わることがあります。',
-        }),
-      );
-    grid.append(
-      field(agent, 'instructions', 'この担当への追加指示', {
-        type: 'textarea',
-        maxLength: 8000,
-        hint: '共通ルールとは別の、担当だけに渡す指示です。空欄なら追加指示はありません。',
-      }),
-    );
-    if (agent.id.startsWith('custom_'))
-      grid.append(
-        field(agent, 'stage', '参加する工程', {
-          options: [
-            ['planning', '実装前の専門担当（読み取り専用）'],
-            ['review', '追加レビュー（読み取り専用）'],
-          ],
-        }),
-        field(agent, 'enabled', '新しい依頼に参加する', { type: 'checkbox' }),
-      );
-    if (agent.provider === 'claude')
-      grid.append(
-        text(
-          'p',
-          'Claude接続では読み取り・編集ツールのみ使います。コマンド実行やブラウザ検証を必要とする仕事は、この接続では行えません。',
-          'settings-capability-note',
-        ),
-      );
-    advanced.append(
-      grid,
+    editor.append(
+      skills,
       text(
         'p',
         agent.id.startsWith('custom_')
           ? '追加担当はファイルを変更せず、成果を実装担当・指揮官へ渡します。追加レビューの合格も完了条件になります。'
-          : '既存の工程と権限は維持します。変更は新しく開始する依頼から反映します。',
+          : '変更は新しく開始する依頼から反映します。',
         'settings-footnote',
       ),
     );
-    editor.append(advanced);
+    if (!commander) editor.append(modelSettings);
   }
   function renderSkills() {
     const list = $('settings-skill-list');
@@ -568,6 +621,10 @@ export function mountSettings({ mutate, onSaved }) {
     }
   }
   $('providers-refresh').addEventListener('click', refreshProviders);
+  $('expedition-settings').addEventListener('click', () => {
+    dialog.close();
+    location.hash = 'expedition';
+  });
   $('settings-close').addEventListener('click', () => dialog.close());
   $('agent-editor').addEventListener('submit', (event) => event.preventDefault());
   $('agent-add').addEventListener('click', () => {
@@ -588,7 +645,6 @@ export function mountSettings({ mutate, onSaved }) {
     };
     draft.agents.push(agent);
     selected = agent.id;
-    advancedOpen = true;
     renderList();
     renderEditor();
     changed();
@@ -677,4 +733,8 @@ export function mountSettings({ mutate, onSaved }) {
     }
   }
   document.getElementById('open-settings').addEventListener('click', openSettings);
+  return (projectId) => {
+    void openSettings();
+    showSettingsPanel(dialog.querySelector('a[href="#automation-title"]'), true, projectId);
+  };
 }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Office, validateResult, roles } from '../orchestrator.mjs';
@@ -56,17 +56,90 @@ test('one reviewer rejects: revise then rereview', async (t) => {
   assert.equal(r.status, 'completed');
   assert.equal(r.round, 2);
 });
-test('disagreement never completes and is bounded', async (t) => {
-  const office = setup(t, async (x) => ({
-    ...ok,
-    verdict: x.role.id === 'reviewer2' ? 'revise' : 'pass',
-  }));
-  const r = office.start({ instruction: 'test', workspace: office.workspaceRoot, specialists: [] });
-  await r.promise;
-  assert.equal(r.status, 'needs_attention');
-  assert.equal(r.round, 5);
-  assert.equal(r.escalations.filter((entry) => entry.consulted).length, 2);
-});
+function revisionOffice(t, automatic, runner) {
+  const office = setup(t, async ({ role, run }) => {
+    if (automatic && run.tasks.length === 1) {
+      const assignments = ['builder', 'qa'].map((roleId) => ({
+        roleId,
+        reason: '実装と確認',
+        instruction: '仕様を照合',
+        model: 'gpt-6-sol',
+        effort: 'high',
+        modelReason: '実装と確認に適する',
+        constraintIds: [],
+      }));
+      return { ...ok, dispatch: { summary: '実装と確認', assignments } };
+    }
+    return runner(role, run);
+  });
+  office.getModelCatalog = () => ({
+    provider: 'codex',
+    source: 'test',
+    cliVersion: 'test',
+    models: [{ id: 'gpt-6-sol', efforts: ['high'], defaultEffort: 'high' }],
+  });
+  return office;
+}
+for (const automatic of [true, false]) {
+  const mode = automatic ? 'automatic' : 'manual';
+  for (const blockedAt of automatic ? [1, 9, 10] : [1, 9]) {
+    for (const passAt of [10, 11]) {
+      test(`${mode} builder recovery in round ${blockedAt}: first pass at round ${passAt}`, async (t) => {
+        const rounds = [];
+        const office = revisionOffice(t, automatic, (role, run) => {
+          if (role.id === 'builder') {
+            rounds.push(run.round);
+            if (rounds.length === blockedAt) return { ...ok, verdict: 'blocked' };
+          }
+          if (role.id === 'qa' && run.round < passAt) return { ...ok, verdict: 'revise' };
+          return { ...ok };
+        });
+        const run = office.start({
+          instruction: '実装',
+          workspace: office.workspaceRoot,
+          ...(automatic ? {} : { specialists: ['qa'] }),
+        });
+        await run.promise;
+        const expected = Array.from({ length: 10 }, (_, i) => i + 1);
+        expected.splice(blockedAt, 0, blockedAt);
+        assert.deepEqual(rounds, expected);
+        assert.equal(run.status, passAt === 10 ? 'completed' : 'needs_attention');
+        assert.equal(run.escalations.filter((e) => e.consulted).length, automatic ? 1 : 2);
+      });
+    }
+  }
+  for (const rejector of [automatic ? 'qa' : 'reviewer2', 'commander']) {
+    for (const passAt of [4, 10, 11]) {
+      test(`${mode} revisions by ${rejector}: first pass at round ${passAt}`, async (t) => {
+        let builds = 0;
+        const office = revisionOffice(t, automatic, (role, run) => {
+          if (role.id === 'builder') builds++;
+          if (
+            role.id === rejector &&
+            builds > 0 &&
+            builds < passAt &&
+            run.escalation?.status !== 'consulting'
+          )
+            return { ...ok, verdict: 'revise' };
+          return { ...ok };
+        });
+        const run = office.start({
+          instruction: '実装',
+          workspace: office.workspaceRoot,
+          ...(automatic ? {} : { specialists: [] }),
+        });
+        await run.promise;
+        assert.equal(run.status, passAt <= 10 ? 'completed' : 'needs_attention');
+        assert.equal(builds, Math.min(passAt, 10));
+        assert.equal(run.round, builds);
+        assert.equal(
+          run.escalations.filter((e) => e.consulted).length,
+          !automatic && passAt >= 10 ? 2 : 0,
+        );
+      });
+    }
+  }
+}
 test('blocked review cannot be overruled', async (t) => {
   const office = setup(t, async (x) => ({
     ...ok,
@@ -149,7 +222,6 @@ test('pass with unresolved issues is normalized to revise', () => {
 });
 test('explicit legacy nine-person flow passes each specialist output downstream', async (t) => {
   const calls = [];
-  const project = { id: 'registered-project', label: '社内基盤管理', path: '/registered/project' };
   const office = setup(t, async ({ role, prompt, run }) => {
     calls.push(role.id);
     assert.deepEqual(run.project, project);
@@ -168,6 +240,11 @@ test('explicit legacy nine-person flow passes each specialist output downstream'
     for (const name of predecessors[role.id]) assert.match(prompt, new RegExp(`${name}\\":`));
     return { ...ok, content: role.id };
   });
+  const project = {
+    id: 'registered-project',
+    label: '社内基盤管理',
+    path: realpathSync.native(office.workspaceRoot),
+  };
   const r = office.start({
     instruction: 'test',
     workspace: office.workspaceRoot,
@@ -429,14 +506,14 @@ for (let n = 1; n <= 3; n++)
     const calls = [];
     const office = setup(t, async ({ role, run, prompt }) => {
       calls.push(role.id);
-      if (role.id === 'qa' && run.round <= 3)
+      if (role.id === 'qa' && run.round <= 8)
         return { ...ok, verdict: 'revise', content: '継続依頼の接続失敗理由が表示されない' };
       if (role.id === 'commander' && run.escalation?.status === 'consulting') {
         assert.match(prompt, /継続依頼の接続失敗理由/);
         assert.match(prompt, /将来の実装条件/);
         return { ...ok, content: '画面案の失敗理由と次の操作を修正する' };
       }
-      if (role.id === 'builder' && run.round === 4)
+      if (role.id === 'builder' && run.round === 9)
         assert.match(prompt, /画面案の失敗理由と次の操作を修正する/);
       return { ...ok };
     });
@@ -447,7 +524,7 @@ for (let n = 1; n <= 3; n++)
     });
     await run.promise;
     assert.equal(run.status, 'completed');
-    assert.equal(run.round, 4);
+    assert.equal(run.round, 9);
     assert.equal(run.escalations.length, 1);
     assert.equal(run.escalations[0].status, 'resolved');
     assert.deepEqual(calls.slice(-6), [
@@ -483,7 +560,7 @@ for (const outcome of ['blocked', 'revise', 'error', 'cancel'])
       specialists: ['qa'],
     });
     await run.promise;
-    assert.equal(builds, 3);
+    assert.equal(builds, 8);
     assert.equal(run.status, outcome === 'cancel' ? 'cancelled' : 'needs_attention');
     assert.equal(run.escalations.length, 1);
   });

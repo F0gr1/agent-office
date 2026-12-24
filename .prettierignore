@@ -7,3 +7,6 @@ package-lock.json
 public/app.js
 
 public/styles.css
+
+desktop/markdown.bundle.js
+desktop/markdown.css

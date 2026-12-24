@@ -1,5 +1,14 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, lstatSync } from 'node:fs';
-import { join } from 'node:path';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+  renameSync,
+  lstatSync,
+  realpathSync,
+  statSync,
+} from 'node:fs';
+import { dirname, join, sep } from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
 import { roles, specialistIds, runModes, roleForMode } from './lib/roles.mjs';
 import { defaultSettings, validateSettings } from './lib/settings.mjs';
@@ -7,6 +16,7 @@ import { resolveMode } from './projects.mjs';
 import { taskPrompt } from './lib/prompts.mjs';
 import { prepareSkillApplication } from './lib/skills.mjs';
 import { validateDispatch, dispatchInstruction } from './lib/dispatch.mjs';
+import { modelCatalog, normalizeSelection, resolveModel } from './lib/model-selection.mjs';
 import { makeContinuation, ContinuationError } from './lib/continuation.mjs';
 import { validateRequestContext, RequestContextError } from './lib/request-context.mjs';
 import { cliRunner, findCodex, validateResult } from './lib/codex-runner.mjs';
@@ -18,6 +28,7 @@ import {
 } from './lib/project-skill-drafts.mjs';
 import {
   MAX_ESCALATIONS,
+  MAX_IMPLEMENTATION_ROUNDS,
   safeErrorMessage,
   incidentEvidence,
   isPermissionBlock,
@@ -32,6 +43,54 @@ export class AcceptanceError extends Error {
   }
 }
 
+function workspaceIdentity(path) {
+  try {
+    // Keep the spelling used by resolveProjectInput and the intake ledgers.
+    // Native realpath can change case on macOS. Use it only for conflict checks.
+    const registeredPath = realpathSync(path);
+    const nativePath = realpathSync.native(registeredPath);
+    // macOS can expose the same directory through distinct realpaths on the Data volume.
+    const lineage = [];
+    for (let dir = nativePath; ; dir = dirname(dir)) {
+      const stat = statSync(dir, { bigint: true });
+      if (!stat.isDirectory()) return null;
+      lineage.push(`${stat.dev}:${stat.ino}`);
+      if (dirname(dir) === dir) break;
+    }
+    return { path: registeredPath, nativePath, id: lineage[0], lineage };
+  } catch {
+    // An unavailable directory or ancestor cannot establish independence.
+    return null;
+  }
+}
+
+function conflicts(kind, workspace, active, other) {
+  return (
+    !['ordinary', 'question'].includes(kind) ||
+    !['ordinary', 'question'].includes(active.kind) ||
+    active.slackIntake ||
+    active.automationKey !== undefined ||
+    active.candidateId ||
+    !workspace ||
+    !other ||
+    workspace.nativePath === other.nativePath ||
+    workspace.nativePath.startsWith(join(other.nativePath, sep)) ||
+    other.nativePath.startsWith(join(workspace.nativePath, sep)) ||
+    workspace.lineage.includes(other.id) ||
+    other.lineage.includes(workspace.id)
+  );
+}
+
+function checkedProject(project, workspace) {
+  if (!project) return null;
+  if (
+    !workspace ||
+    (project.path !== workspace.path && workspaceIdentity(project.path)?.id !== workspace.id)
+  )
+    throw new ContinuationError(400, 'プロジェクトと作業フォルダが一致しません');
+  return { id: project.id, label: project.label, path: workspace.path };
+}
+
 function legacyRolesForRun(run) {
   return defaultSettings().agents.map((role) => ({
     ...role,
@@ -42,21 +101,43 @@ function legacyRolesForRun(run) {
 }
 
 export class Office {
-  constructor({ dataDir, workspaceRoot, runtime, runner, hostServices, getSettings }) {
+  constructor({
+    dataDir,
+    workspaceRoot,
+    runtime,
+    runner,
+    hostServices,
+    getSettings,
+    getModelCatalog,
+    commanderPolicy,
+    refreshCatalog,
+  }) {
     this.dataDir = dataDir;
     this.workspaceRoot = workspaceRoot;
     this.runtime = runtime;
     this.runner = runner || cliRunner(runtime);
     this.hostServices = hostServices;
     this.getSettings = getSettings || defaultSettings;
+    this.getModelCatalog = getModelCatalog || modelCatalog;
+    this.commanderPolicy = commanderPolicy;
+    this.refreshCatalog = refreshCatalog;
     this.listeners = new Set();
     this.controllers = new Map();
+    this.workspaceSnapshots = new WeakMap();
     this.runs = [];
+    this.receipts = {};
     mkdirSync(dataDir, { recursive: true });
     const file = join(dataDir, 'state.json');
     if (existsSync(file)) {
-      this.runs = JSON.parse(readFileSync(file, 'utf8')).runs || [];
+      const stored = JSON.parse(readFileSync(file, 'utf8'));
+      this.runs = stored.runs || [];
+      this.receipts = stored.receipts || {};
       for (const r of this.runs) {
+        if (r.slackIntake && r.promise && r.status === 'completed') {
+          r.status = 'needs_attention';
+          r.error = '最終保存の途中でアプリが再起動しました。Officeの作業履歴を確認してください。';
+        }
+        delete r.promise;
         if (!Array.isArray(r.roles)) r.roles = legacyRolesForRun(r);
         if (r.environment?.preview?.status === 'ready')
           r.environment.preview = {
@@ -88,9 +169,28 @@ export class Office {
     }
     this.persist();
   }
+  busy(run) {
+    return this.controllers.has(run.id) || ['running', 'queued'].includes(run.status);
+  }
   state() {
+    const busy = this.runs.filter((run) => this.busy(run));
+    // Reuse snapshots for frequent UI updates. Intake always rechecks live paths.
+    const snapshot = (run) => {
+      if (this.workspaceSnapshots.has(run)) return this.workspaceSnapshots.get(run);
+      const identity = workspaceIdentity(run.workspace);
+      // An unavailable volume may reappear on the next state update.
+      if (identity) this.workspaceSnapshots.set(run, identity);
+      return identity;
+    };
     return {
       runs: this.runs,
+      blockedContinuationIds: this.runs
+        .filter((run) =>
+          busy.some((other) =>
+            conflicts(run.kind || 'ordinary', snapshot(run), other, snapshot(other)),
+          ),
+        )
+        .map((run) => run.id),
       activeRunId: this.runs.find((r) => ['running', 'queued'].includes(r.status))?.id || null,
       roles: validateSettings(this.getSettings()).agents,
       supportedModes: runModes,
@@ -99,6 +199,9 @@ export class Office {
         automaticDispatch: true,
         taskHistory: true,
         projectSetup: true,
+        modelSelection: true,
+        questions: true,
+        expedition: true,
       },
       runtime: { available: this.runtime.available, version: this.runtime.version },
       workspaceRoot: this.workspaceRoot,
@@ -106,7 +209,11 @@ export class Office {
   }
   persist() {
     const file = join(this.dataDir, 'state.json');
-    writeFileSync(file + '.tmp', JSON.stringify({ runs: this.runs }, null, 2), { mode: 0o600 });
+    writeFileSync(
+      file + '.tmp',
+      JSON.stringify({ runs: this.runs, receipts: this.receipts }, null, 2),
+      { mode: 0o600 },
+    );
     renameSync(file + '.tmp', file);
     for (const fn of this.listeners) fn(this.state());
   }
@@ -124,6 +231,7 @@ export class Office {
     this.persist();
   }
   start({
+    receipt,
     kind,
     instruction,
     workspace,
@@ -133,14 +241,22 @@ export class Office {
     continueFromRunId,
     requestContext,
     attachments,
+    modelSelection,
+    candidateId,
+    questionRunId,
+    slackIntake,
+    automationIntake,
   }) {
-    if (this.runs.some((r) => ['running', 'queued'].includes(r.status)))
-      throw Error('実行中の依頼が終わるか停止してから開始してください');
     let continuation = null;
     let preparationBaseline;
     if (continueFromRunId !== undefined) {
-      const source = this.runs.find((r) => r.id === continueFromRunId);
+      let source = this.runs.find((r) => r.id === continueFromRunId);
       if (!source) throw new ContinuationError(404, '継続元の依頼が見つかりません');
+      if (source.project && source.project.path !== source.workspace) {
+        // Older runs may have kept the registered casing only in project.path.
+        const project = checkedProject(source.project, workspaceIdentity(source.workspace));
+        source = { ...source, project };
+      }
       continuation = makeContinuation(source, {
         instruction,
         workspace,
@@ -163,9 +279,59 @@ export class Office {
     const checkedRequestContext =
       requestContext === null && continuation ? null : validateRequestContext(requestContext);
     kind ??= 'ordinary';
-    if (!['ordinary', 'project-setup'].includes(kind)) throw Error('依頼の種類が不正です');
+    if (!['ordinary', 'project-setup', 'question'].includes(kind))
+      throw Error('依頼の種類が不正です');
+    const target = workspaceIdentity(workspace);
+    workspace = target?.path;
+    let questionContext = continuation
+      ? this.runs.find((item) => item.id === continueFromRunId)?.questionContext
+      : null;
+    if (questionRunId !== undefined) {
+      const ref = this.runs.find((item) => item.id === questionRunId);
+      if (kind !== 'question' || continuation || !ref || ref.workspace !== workspace)
+        throw new ContinuationError(400, '同じ作業フォルダの依頼履歴を選んでください');
+      questionContext = {
+        id: ref.id,
+        instruction: ref.instruction,
+        original: ref.rootInstruction?.slice(0, 4000),
+        additions: ref.userAdditions?.slice(-5).map((s) => s.slice(0, 1000)),
+        status: ref.status,
+        error: ref.error,
+        tasks: (ref.tasks || []).slice(-20).map((task) => ({
+          id: task.id,
+          role: task.roleId,
+          status: task.status,
+          summary: task.result?.summary?.slice(0, 1000),
+          content: task.result?.content?.slice(0, 3000),
+          issues: task.result?.issues?.slice(0, 3).map((value) => value.slice(0, 300)),
+        })),
+      };
+    }
+    const busy = this.runs.filter((run) => this.busy(run));
+    if (
+      busy.some((run) => {
+        const current = workspaceIdentity(run.workspace);
+        const original = this.workspaceSnapshots.get(run);
+        return (
+          slackIntake ||
+          automationIntake ||
+          candidateId ||
+          conflicts(kind, target, run, current) ||
+          !original ||
+          current.nativePath !== original.nativePath ||
+          current.id !== original.id
+        );
+      })
+    )
+      throw Object.assign(
+        Error('実行中の依頼と並行できません。独立した作業フォルダを選ぶか、終了を待ってください。'),
+        { status: 409 },
+      );
+    if (!workspace) throw Object.assign(Error('作業フォルダが見つかりません'), { status: 400 });
     const settings = validateSettings(this.getSettings());
     const selectionMode = specialists === undefined ? 'auto' : 'manual';
+    if (kind === 'question' && specialists !== undefined)
+      throw new ContinuationError(400, '質問の担当は指揮官だけです');
     if (specialists === undefined) specialists = [];
     project ??= null;
     mode = resolveMode(mode);
@@ -189,12 +355,126 @@ export class Office {
         ? roleForMode(role, mode)
         : { ...role },
     );
+    if (slackIntake?.times && slackIntake.readOnly) {
+      // Remove the only writing role from both the dispatch catalog and validation.
+      for (const role of chosen) if (role.id === 'builder') role.enabled = false;
+    }
+    const currentSelection = normalizeSelection(
+      modelSelection,
+      kind === 'question' || slackIntake || automationIntake ? '' : instruction,
+    );
+    const inherited = continuation
+      ? this.runs.find((r) => r.id === continueFromRunId)?.modelSelection
+      : null;
+    const combinedSelection = {
+      commander: currentSelection.commander
+        ? { ...(inherited?.commander || {}), ...currentSelection.commander }
+        : inherited?.commander || null,
+      constraints: structuredClone(inherited?.constraints || []),
+    };
+    for (const item of currentSelection.constraints) {
+      const index = combinedSelection.constraints.findIndex(
+        (old) =>
+          (item.roleId && old.roleId === item.roleId) || (item.task && old.task === item.task),
+      );
+      if (index >= 0) combinedSelection.constraints.splice(index, 1);
+      combinedSelection.constraints.push(item);
+    }
+    combinedSelection.constraints.forEach((item, index) => {
+      item.id = `constraint-${index + 1}`;
+    });
+    const catalogs = {};
+    const catalogFor = (provider) => (catalogs[provider] ||= this.getModelCatalog(provider));
+    const commander = chosen.find((role) => role.id === 'commander');
+    if (this.commanderPolicy) {
+      const requested = currentSelection.commander;
+      if (
+        requested &&
+        String(requested.model)
+          .toLowerCase()
+          .replace(/[^a-z0-9]/g, '') !== this.commanderPolicy.model.replace(/[^a-z0-9]/g, '')
+      )
+        throw Error('指揮官はGPT-6.3 Astra固定です。担当者のモデルは指揮官が選びます。');
+      Object.assign(commander, this.commanderPolicy);
+      combinedSelection.commander = requested;
+    }
+    if (combinedSelection.commander) {
+      Object.assign(
+        commander,
+        resolveModel(
+          commander,
+          combinedSelection.commander,
+          catalogFor(commander.provider),
+          'user',
+          '利用者が指揮官の起動前に指定',
+        ),
+      );
+      combinedSelection.commander.model = commander.model;
+    } else {
+      commander.modelSelection = {
+        source: 'settings_and_mode',
+        reason: this.commanderPolicy ? '指揮官はGPT-6.3 Astra固定' : `設定と${mode}モードの既定値`,
+        independentExecutionVerification: 'unverified',
+      };
+    }
+    for (const item of combinedSelection.constraints) {
+      const role = chosen.find((candidate) => candidate.id === item.roleId);
+      if (item.roleId && (!role || !role.enabled || role.id === 'commander'))
+        throw Error('無効な担当にモデル制約を指定できません');
+      const provider = role?.provider || 'codex';
+      const resolved = resolveModel(
+        role || { title: item.task },
+        item,
+        catalogFor(provider),
+        'user',
+        '利用者が担当の仕事を指定',
+      );
+      item.model = resolved.model;
+    }
+    if (selectionMode === 'manual') {
+      for (const item of combinedSelection.constraints) {
+        if (!item.roleId) throw Error('担当を固定した依頼では、担当別指定にroleIdが必要です');
+        if (!specialists.includes(item.roleId))
+          throw Error(`${item.roleId}は参加担当に含まれていません。モデル指定を確認してください`);
+        const role = chosen.find((candidate) => candidate.id === item.roleId);
+        const selection = resolveModel(
+          role,
+          item,
+          catalogFor(role.provider),
+          'user',
+          '利用者が担当を指定',
+        );
+        Object.assign(role, selection);
+      }
+    }
+    if (selectionMode === 'auto' && kind !== 'question') {
+      for (const role of chosen.filter((role) => role.enabled && role.id !== 'commander')) {
+        try {
+          catalogFor(role.provider);
+        } catch {
+          /* unavailable candidates are shown to commander and rejected if selected */
+        }
+      }
+    }
     const selected = [...specialists];
     if (selected.some((id) => !chosen.find((role) => role.id === id)?.enabled))
       throw Error('無効な担当は選択できません');
     const run = {
       kind,
-      id: randomUUID(),
+      ...(candidateId ? { candidateId } : {}),
+      ...(questionContext ? { questionContext } : {}),
+      id: automationIntake?.id ?? slackIntake?.id ?? randomUUID(),
+      ...(automationIntake ? { automationKey: automationIntake.key } : {}),
+      ...(slackIntake
+        ? {
+            slackIntake: true,
+            ...(slackIntake.times ? { slackTimes: true } : {}),
+            ...(slackIntake.timesWorkEnabled ? { timesWorkEnabled: true } : {}),
+            ...(kind === 'question'
+              ? { slackHistory: slackIntake.history, slackConversation: slackIntake.conversation }
+              : {}),
+          }
+        : {}),
       instruction,
       rootInstruction: continuation?.rootInstruction ?? instruction,
       requestContext: checkedRequestContext,
@@ -204,12 +484,25 @@ export class Office {
       priorRun: continuation?.priorRun ?? null,
       workspace,
       mode,
-      project: project ? { id: project.id, label: project.label, path: project.path } : null,
+      project: checkedProject(project, target),
       specialists: selected,
       selectionMode,
+      modelSelection: combinedSelection,
+      modelCatalogs: catalogs,
       dispatch: null,
       tasks: [],
       roles: chosen,
+      configuredModels: Object.fromEntries(
+        settings.agents.map((role) => [
+          role.id,
+          {
+            provider: role.provider,
+            model: role.model,
+            effort: role.effort,
+            useModeDefaults: role.useModeDefaults,
+          },
+        ]),
+      ),
       skillSnapshot: {
         version: 1,
         capturedAt: new Date().toISOString(),
@@ -242,6 +535,7 @@ export class Office {
             model: r.model,
             effort: r.effort,
             provider: r.provider,
+            modelSelection: r.modelSelection || null,
           },
         ]),
       ),
@@ -282,18 +576,11 @@ export class Office {
       continuation ? this.runs.find((r) => r.id === continueFromRunId)?.attachments || [] : [],
     );
     const controller = new AbortController();
+    this.workspaceSnapshots.set(run, target);
     this.controllers.set(run.id, controller);
     this.runs.unshift(run);
-    if (this.runs.length > 30) {
-      const archived = this.runs.splice(30);
-      mkdirSync(join(this.dataDir, 'archive'), { recursive: true });
-      for (const old of archived)
-        writeFileSync(
-          join(this.dataDir, 'archive', old.id + '.json'),
-          JSON.stringify(old, null, 2),
-          { mode: 0o600 },
-        );
-    }
+    if (receipt) this.receipts[receipt.requestId] = { id: run.id, hash: receipt.hash };
+    this.trimHistory();
     this.event(run, 'commander', 'created', '依頼を受け付けました');
     run.promise = this.execute(run, chosen, controller).finally(async () => {
       if (this.hostServices) {
@@ -315,15 +602,33 @@ export class Office {
       }
       delete run.promise;
       this.controllers.delete(run.id);
+      this.trimHistory();
       this.persist();
+      try {
+        this.onRunSaved?.(run);
+      } catch {
+        console.error('Timesへの完了通知を保存できませんでした。');
+      }
     });
     return run;
   }
+  trimHistory() {
+    while (this.runs.length > 30) {
+      const index = this.runs.findLastIndex((run) => !this.busy(run));
+      if (index < 0) return;
+      const old = this.runs[index];
+      mkdirSync(join(this.dataDir, 'archive'), { recursive: true });
+      writeFileSync(join(this.dataDir, 'archive', old.id + '.json'), JSON.stringify(old, null, 2), {
+        mode: 0o600,
+      });
+      this.runs.splice(index, 1);
+    }
+  }
   cancel(id) {
     const c = this.controllers.get(id);
-    if (!c) return false;
-    c.abort();
     const r = this.runs.find((r) => r.id === id);
+    if (!c || !['queued', 'running'].includes(r?.status)) return false;
+    c.abort();
     if (r?.escalation && ['consulting', 'instructed', 'retrying'].includes(r.escalation.status))
       this.setEscalation(r, r.escalations.at(-1), 'cancelled');
     this.event(r, 'commander', 'stopping', '停止を要求しました。作成済みのファイルは残ります。');
@@ -341,10 +646,18 @@ export class Office {
   }
   async task(run, all, id, instruction, context, signal, options = {}) {
     if (signal.aborted) throw Error('実行を停止しました');
+    const role = all.find((r) => r.id === id);
+    if (role.modelSelection?.catalog) {
+      const current = this.getModelCatalog(role.provider);
+      if (
+        current.cliVersion !== role.modelSelection.catalog.cliVersion ||
+        !current.models.some((item) => item.id === role.model && item.efforts.includes(role.effort))
+      )
+        throw Error(`${role.title}の起動前にモデル候補またはCLIが変わりました。再確認してください`);
+    }
     await this.prepareEnvironment(run);
     if (signal.aborted) throw Error('実行を停止しました');
-    const role = all.find((r) => r.id === id),
-      agent = run.agents[id];
+    const agent = run.agents[id];
     Object.assign(agent, {
       status: 'working',
       summary: instruction,
@@ -365,6 +678,8 @@ export class Office {
       attempt: agent.attempt,
       inputRefs: this.contextRefs(run, context),
       reason: run.dispatch?.assignments.find((entry) => entry.roleId === id)?.reason || '',
+      modelSelection: role.modelSelection || null,
+      independentExecutionVerification: 'unverified',
       status: 'working',
       startedAt: agent.startedAt,
       finishedAt: null,
@@ -383,7 +698,10 @@ export class Office {
         if (task.preparationDrafts.length)
           task.promptInstruction += `\n配置対象のSkill草案を全件レビューしてください。.office-preparation/skills/<name>/SKILL.md の内容と元の依頼・採否理由を確認し、未確認の草案を合格にしないでください。verificationに草案ごとのstatus=verified、subject=.office-preparation/skills/<name>/SKILL.md、evidence=内容ハッシュと確認した根拠を記載してください。対象名と内容ハッシュ: ${JSON.stringify(task.preparationDrafts)}`;
       }
-      const application = prepareSkillApplication(run, role);
+      const application =
+        run.kind === 'question'
+          ? { status: 'none', entries: [], promptSkills: [] }
+          : prepareSkillApplication(run, role);
       task.skillApplication = { status: application.status, entries: application.entries };
       const prompt = taskPrompt({
         run,
@@ -488,14 +806,15 @@ export class Office {
     this.persist();
   }
   setEscalation(run, entry, status, fields = {}) {
+    entry.id ??= randomUUID();
     Object.assign(entry, fields, { status, updatedAt: new Date().toISOString() });
     run.escalation = { ...entry };
     this.event(run, 'commander', 'escalation', `${entry.sourceRole}: ${status}`);
   }
-  commanderAttention(run, result, phase) {
+  commanderAttention(run, result, phase, sourceRole = 'commander') {
     const now = new Date().toISOString();
     const entry = {
-      sourceRole: 'commander',
+      sourceRole,
       consultingRoleId: 'commander',
       reason: result.summary,
       sourceEvidence: incidentEvidence(result),
@@ -544,7 +863,7 @@ export class Office {
         run,
         all,
         'commander',
-        '障害対応: 元の依頼と既存成果を確認し、該当担当が現行権限内で実行できる具体的な解決指示を出してください。これは最終合格判定ではありません。権限・承認・外部状態が必要ならblockedまたはreviseで人の対応を求めてください。',
+        '障害対応: 元の依頼と既存成果を確認し、該当担当が現行権限内で実行できる具体的な解決指示を出してください。同じ失敗を繰り返さず、別手段と選んだ理由、再検証方法を示してください。これは最終合格判定ではありません。仕様判断・権限・承認・外部状態が必要、または手段が尽きた場合はblockedまたはreviseで人の対応を求めてください。',
         {
           incident: { sourceRole, reason, sourceEvidence: entry.sourceEvidence },
           completedStages: context,
@@ -601,6 +920,26 @@ export class Office {
           error = e;
         }
       }
+      if (currentContext !== context && run.escalation?.status === 'retrying') {
+        const entry = run.escalations.at(-1);
+        entry.outcome = {
+          at: new Date().toISOString(),
+          attempt: run.agents[id]?.attempt,
+          verdict: result?.verdict || 'blocked',
+          summary: result?.summary || safeErrorMessage(error),
+          verification: result?.verification || [],
+        };
+        if (
+          entry.outcome.verdict === 'blocked' ||
+          (options.preparation && entry.outcome.verdict === 'revise')
+        )
+          entry.status = 'retry_failed';
+        run.escalation = { ...entry };
+      }
+      if (result?.consultation) {
+        this.commanderAttention(run, result, 'decision', id);
+        return null;
+      }
       if (result?.verdict === 'pass' || (result?.verdict === 'revise' && !options.preparation)) {
         if (currentContext !== context && run.escalation?.status === 'retrying')
           this.setEscalation(run, run.escalations.at(-1), 'resolved');
@@ -616,7 +955,7 @@ export class Office {
         signal,
       );
       if (!entry) return null;
-      if (!options.preparation && isPermissionBlock(result)) {
+      if (isPermissionBlock(result, options)) {
         this.setEscalation(run, entry, 'awaiting_user');
         this.attention(run, '権限・承認が必要な障害です。必要な対応を確認してください。');
         return null;
@@ -631,7 +970,7 @@ export class Office {
         return null;
       }
       this.setEscalation(run, entry, 'retrying');
-      currentInstruction = `${instruction}\n指揮官の障害対応指示: ${entry.result.content}`;
+      currentInstruction = `${instruction}\n許可範囲内で手段を変えて試し、対象を再検証して結果と未確認点を記載してください。指揮官の障害対応指示: ${entry.result.content}`;
       currentContext = {
         ...context,
         incident: {
@@ -642,6 +981,22 @@ export class Office {
     }
   }
   async executeAutomatic(run, all, signal) {
+    if (
+      !run.modelCatalogs.codex &&
+      this.refreshCatalog &&
+      all.some((r) => r.enabled && r.id !== 'commander' && r.provider === 'codex')
+    ) {
+      try {
+        run.modelCatalogs.codex = await this.refreshCatalog();
+      } catch {
+        this.event(
+          run,
+          'commander',
+          'catalog_unavailable',
+          'モデル候補の再取得に失敗しました。指揮官のみで対応できる範囲を確認します。',
+        );
+      }
+    }
     const brief = await this.task(
       run,
       all,
@@ -649,14 +1004,43 @@ export class Office {
       '依頼を整理し、必要な担当と進め方を決めてください。',
       {},
       signal,
-      { schemaFile: 'dispatch.schema.json', promptInstruction: dispatchInstruction(all) },
+      {
+        schemaFile: 'dispatch.schema.json',
+        promptInstruction: dispatchInstruction(all, {
+          catalogs: run.modelCatalogs,
+          constraints: run.modelSelection.constraints,
+          mode: run.mode,
+        }),
+      },
     );
     if (brief.verdict !== 'pass') return this.commanderAttention(run, brief, 'brief');
     try {
-      run.dispatch = validateDispatch(brief.dispatch, all);
+      run.dispatch = validateDispatch(brief.dispatch, all, {
+        constraints: run.modelSelection.constraints,
+        catalogs: run.modelCatalogs,
+      });
     } catch (error) {
       this.attention(run, error.message);
       return;
+    }
+    for (const entry of run.dispatch.assignments) {
+      const role = all.find((item) => item.id === entry.roleId);
+      Object.assign(role, {
+        model: entry.model,
+        effort: entry.effort,
+        modelSelection: {
+          source: entry.constraintIds.length ? 'user_and_commander' : 'commander',
+          reason: entry.modelReason,
+          constraintIds: entry.constraintIds,
+          catalog: entry.catalog,
+          independentExecutionVerification: 'unverified',
+        },
+      });
+      Object.assign(run.agents[role.id], {
+        model: role.model,
+        effort: role.effort,
+        modelSelection: role.modelSelection,
+      });
     }
     const chosen = new Set(run.dispatch.assignments.map((entry) => entry.roleId));
     run.specialists = specialistIds.filter((id) => chosen.has(id));
@@ -698,7 +1082,7 @@ export class Office {
       ({ roleId }) => roleId !== 'builder' && all.find((r) => r.id === roleId).stage === 'review',
     );
     let feedback = null;
-    for (let round = 1; round <= (builder ? 3 : 1); round++) {
+    for (let round = 1; round <= (builder ? MAX_IMPLEMENTATION_ROUNDS : 1); round++) {
       run.round = round;
       if (round > 1) {
         for (const entry of reviewers)
@@ -724,6 +1108,7 @@ export class Office {
         );
         if (!implementation) return;
       }
+      const canRevise = builder && round < MAX_IMPLEMENTATION_ROUNDS;
       // All selected reviewers receive the same context, with no peer conclusions.
       const context = { ...preparation, implementation };
       const reviews = {};
@@ -744,7 +1129,7 @@ export class Office {
         Object.values(reviews).some((r) => r.verdict !== 'pass')
       ) {
         feedback = { implementation, reviews };
-        if (builder && round < 3) {
+        if (canRevise) {
           this.event(run, 'commander', 'revision', '選ばれた確認担当の指摘を実装担当へ戻します');
           continue;
         }
@@ -765,7 +1150,7 @@ export class Office {
         this.event(run, 'commander', 'completed', final.summary);
         return;
       }
-      if (final.verdict === 'revise' && builder && round < 3) {
+      if (final.verdict === 'revise' && canRevise) {
         feedback = { implementation, reviews, final };
         this.event(run, 'commander', 'revision', '社長の指摘を選定した実装担当へ戻します');
         continue;
@@ -778,6 +1163,21 @@ export class Office {
     let reviewLoopFailure = null;
     try {
       run.status = 'running';
+      if (run.kind === 'question') {
+        const answer = await this.task(
+          run,
+          all,
+          'commander',
+          '対象と質問を読み、根拠を添えて回答してください。',
+          { previousAnswer: run.priorResults?.commander || null },
+          signal,
+          run.slackIntake ? { schemaFile: 'slack-question.schema.json' } : undefined,
+        );
+        if (answer.verdict !== 'pass') return this.commanderAttention(run, answer, 'question');
+        run.status = 'completed';
+        this.event(run, 'commander', 'completed', answer.summary);
+        return;
+      }
       if (run.selectionMode === 'auto') return await this.executeAutomatic(run, all, signal);
       const brief = await this.task(
         run,
@@ -859,8 +1259,18 @@ export class Office {
       let revisionConsultation = null;
       for (let round = 0; ; round++) {
         if (signal.aborted) throw Error('実行を停止しました');
-        if (round >= 3) {
-          if (revisionConsultation) this.setEscalation(run, revisionConsultation, 'failed');
+        if (revisionConsultation) this.setEscalation(run, revisionConsultation, 'failed');
+        if (round >= MAX_IMPLEMENTATION_ROUNDS) {
+          this.attention(
+            run,
+            `${round}回の実装・修正後も未解決の指摘があります。成果を確認してください。`,
+          );
+          return;
+        }
+        // 障害対応で使った相談枠を除き、残りの相談を最後のラウンドに割り当てる。
+        const remainingConsultations =
+          MAX_ESCALATIONS - run.escalations.filter((entry) => entry.consulted).length;
+        if (round >= MAX_IMPLEMENTATION_ROUNDS - remainingConsultations) {
           const sourceRole = feedback?.qa?.verdict === 'revise' ? 'qa' : 'builder';
           revisionConsultation = await this.consultCommander(
             run,

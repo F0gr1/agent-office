@@ -78,3 +78,21 @@ test('worker boundary blocks nested task dispatch but allows the intake host', (
   );
   assert.doesNotThrow(() => assertOfficeIntake({}));
 });
+
+test('Codex background intake can launch the pets without the management window', async () => {
+  const calls = [];
+  await launchDesktop({
+    platform: 'darwin',
+    petsOnly: true,
+    base: '/project',
+    arch: 'arm64',
+    exists: () => true,
+    launcher: launcher(calls),
+  });
+  assert.deepEqual(calls[0].args, [
+    '-a',
+    desktopBundle('/project', 'arm64'),
+    '--args',
+    '--pets-only',
+  ]);
+});

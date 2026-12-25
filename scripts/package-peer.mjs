@@ -78,7 +78,7 @@ try {
   writeFileSync(join(folder, 'install.command'), installer, { mode: 0o755 });
   writeFileSync(join(folder, 'worker'), launcher, { mode: 0o755 });
   const guide = readFileSync(join(root, 'README.md'), 'utf8').match(
-    /^## 会社のMac[^]*?(?=\n## )/m,
+    /^## 2台のMacで負荷を確認[^]*?(?=\n## )/m,
   )?.[0];
   if (!guide) throw Error('導入手順がありません');
   writeFileSync(join(folder, 'README.md'), guide);

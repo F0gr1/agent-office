@@ -136,11 +136,13 @@
           </div>
           <div class="machine-grid">
             <div>
-              <strong>このMac</strong> <span id="machine-local-state">確認中</span>
+              <strong><bdi data-machine="local">メイン</bdi></strong>
+              <span id="machine-local-state">確認中</span>
               <p id="machine-local-load"></p>
             </div>
             <div>
-              <strong>会社Mac</strong> <span id="machine-peer-state">確認中</span>
+              <strong><bdi data-machine="peer">サブ</bdi></strong>
+              <span id="machine-peer-state">確認中</span>
               <p id="machine-peer-load"></p>
               <p id="machine-response"></p>
               <p id="machine-peer-error"></p>
@@ -152,8 +154,25 @@
             <summary>接続設定 <span id="machine-current"></span></summary>
             <form id="machine-form" autocomplete="off">
               <fieldset disabled>
-                <legend>会社Macの利用方法</legend>
-                <p>会社Macに専用ワーカーを導入し、このMacからSSHで接続できるようにしてください。</p>
+                <legend><bdi data-machine="peer">サブ</bdi>の利用方法</legend>
+                <div class="machine-grid">
+                  <label
+                    >手元の表示名<input id="machine-local-name" maxlength="32" placeholder="メイン"
+                  /></label>
+                  <label
+                    >SSH接続先の表示名<input
+                      id="machine-peer-name"
+                      maxlength="32"
+                      placeholder="サブ"
+                  /></label>
+                </div>
+                <p>表示名は各32文字まで。空欄で保存すると「メイン」「サブ」に戻ります。</p>
+                <p>
+                  <bdi data-machine="peer">サブ</bdi>に専用ワーカーを導入し、<bdi
+                    data-machine="local"
+                    >メイン</bdi
+                  >からSSHで接続できるようにしてください。
+                </p>
                 <div class="machine-grid">
                   <label
                     >利用モード
@@ -170,12 +189,20 @@
                 </div>
                 <div id="machine-permission" hidden>
                   <p>
-                    許可した案件でコミットが一致し、未コミットの変更がない場合に、新規のCodex質問を会社Macに送ることがあります。質問と回答はこのMacの「トーク・履歴」に残ります。会話の続き、添付・履歴・追加条件付きの質問、編集はこのMacで処理します。
+                    許可した案件でコミットが一致し、未コミットの変更がない場合に、新規のCodex質問を<bdi
+                      data-machine="peer"
+                      >サブ</bdi
+                    >に送ることがあります。質問と回答は<bdi data-machine="local">メイン</bdi
+                    >の「トーク・履歴」に残ります。会話の続き、添付・履歴・追加条件付きの質問、編集は<bdi
+                      data-machine="local"
+                      >メイン</bdi
+                    >で処理します。
                   </p>
                   <div class="machine-grid">
                     <label>送信を許可するプロジェクト<select id="machine-project"></select></label>
                     <label
-                      >会社Macのホームからの相対パス<input
+                      ><span><bdi data-machine="peer">サブ</bdi>のホームからの相対パス</span
+                      ><input
                         id="machine-path"
                         placeholder="Projects/sample-app"
                         spellcheck="false"

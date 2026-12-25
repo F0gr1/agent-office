@@ -5,7 +5,6 @@ const states = {
   offline: '接続できません',
   stale: '情報が古くなっています',
 };
-const destinations = { local: 'このMac', peer: '会社Mac', waiting: '待機中', unknown: '要確認' };
 const pressures = { normal: '通常', warning: '注意', critical: '逼迫', unknown: '不明' };
 
 function time(at) {
@@ -73,7 +72,17 @@ export function mountMachines(mutate) {
 
   function render({ config, local, peer, last }) {
     saved = config;
+    const destinations = {
+      local: config.localName || 'メイン',
+      peer: config.peerName || 'サブ',
+      waiting: '待機中',
+      unknown: '要確認',
+    };
+    for (const label of document.querySelectorAll('#machines [data-machine]'))
+      label.textContent = destinations[label.dataset.machine];
     if (!dirty) {
+      el('local-name').value = destinations.local;
+      el('peer-name').value = destinations.peer;
       mode.value = config.mode;
       target.value = config.target || '';
       project.value = config.projectId;
@@ -154,6 +163,8 @@ export function mountMachines(mutate) {
     event.preventDefault();
     const auto = mode.value === 'auto';
     void request('config', {
+      localName: el('local-name').value.trim(),
+      peerName: el('peer-name').value.trim(),
       target: target.value.trim(),
       mode: mode.value,
       projectId: auto ? project.value : '',

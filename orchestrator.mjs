@@ -1555,10 +1555,7 @@ export class Office {
       }
     } catch (e) {
       if (e.code === 'OFFICE_PEER_STOP_UNCONFIRMED') {
-        this.attention(
-          run,
-          '会社Macでの停止を確認できません。再依頼する前に会社Macで実行状況を確認してください。',
-        );
+        this.attention(run, e.message);
         return;
       }
       if (!signal.aborted && (reviewLoopFailure || e.code === 'OFFICE_LOOP_GUARD')) {

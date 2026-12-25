@@ -225,6 +225,7 @@ test('通常のOfficeから同一コミットの会社Macへ振り分け、結�
   assert.equal(job.run.peerSnapshot, job.run.workspace);
   assert.equal(existsSync(job.run.workspace), false);
   assert.ok(job.prompt.includes('コードの場所は？'));
+  assert.ok(job.prompt.includes('SSH接続先での参照です。'));
   assert.deepEqual(
     state.requests.map((x) => x.op),
     ['status', 'status', 'question'],
@@ -301,6 +302,20 @@ test('表示キャッシュを使わず実行直前に再計測し、変更中�
   assert.equal(state.localJobs, 5);
   assert.equal(state.jobs.length, 0);
   assert.match((await pool.status(true)).peer.error, /鍵認証/);
+});
+
+test('振り分け待ちの間に表示名だけを変更しても質問を止めず、新しい名前で通知する', async (t) => {
+  const { pool, question, local, state } = fixture(t);
+  state.local = state.peer = load(0);
+  await pool.save(config);
+  pool.sleep = async () => {
+    state.local = load(1024);
+    await pool.save({ ...config, localName: '手元の端末', peerName: '予備の端末' });
+  };
+  assert.equal((await pool.run(question(), local)).verdict, 'pass');
+  assert.equal(state.localJobs, 1);
+  assert.equal(state.jobs.length, 0);
+  assert.match(state.events.at(-1), /^手元の端末　予備の端末は/);
 });
 
 test('両方に余裕がなければ3回まで確認し、途中の設定変更と停止で送信しない', async (t) => {
@@ -718,3 +733,128 @@ for (const reachable of [true, false]) {
     },
   );
 }
+
+function namedPool(t) {
+  const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'machine-names-')));
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  const calls = [];
+  const options = {
+    dataDir,
+    projects: () => ({ projects: [{ id: config.projectId, available: true, path: dataDir }] }),
+    sample: async () => load(1024),
+    request: async (target, message) => {
+      calls.push({ target, message });
+      return { version: protocol, status: 'refused' };
+    },
+  };
+  const file = join(dataDir, 'machines.json');
+  writeFileSync(file, JSON.stringify({ ...config, localPath: dataDir }));
+  return { options, calls, file, pool: new MachinePool(options) };
+}
+
+test('表示名は旧設定の許可と接続先を保ち、各モードで再読込できる', async (t) => {
+  const { pool, options, calls, file } = namedPool(t);
+  const old = (await pool.status()).config;
+  assert.deepEqual(old, { ...config, localName: 'メイン', peerName: 'サブ' });
+  const names = { localName: '<机 & "A">', peerName: '窓側 🖥️' };
+  await pool.save({ ...old, localName: '  ' + names.localName, peerName: names.peerName + '　' });
+  assert.deepEqual(JSON.parse(readFileSync(file)), {
+    ...config,
+    localPath: options.dataDir,
+    ...names,
+  });
+  assert.deepEqual((await new MachinePool(options).status()).config, { ...config, ...names });
+  for (const mode of ['monitor', 'off']) {
+    const view = await pool.save({ ...config, mode });
+    assert.deepEqual(view.config, {
+      ...names,
+      mode,
+      target: mode === 'off' ? '' : config.target,
+      remotePath: '',
+      projectId: '',
+    });
+    assert.deepEqual((await new MachinePool(options).status()).config, view.config);
+  }
+  assert.deepEqual(
+    calls,
+    [config.remotePath, config.remotePath, config.remotePath, '', ''].map((remotePath) => ({
+      target: config.target,
+      message: { op: 'status', version: protocol, remotePath },
+    })),
+  );
+});
+
+test('表示名は空白で既定に戻り、32文字の境界で絵文字を分割しない', async (t) => {
+  const { pool } = namedPool(t);
+  const full = 'a'.repeat(32);
+  const view = await pool.save({
+    mode: 'off',
+    localName: full + 'x',
+    peerName: 'b'.repeat(31) + '😀',
+  });
+  assert.equal(view.config.localName, full);
+  assert.equal(view.config.peerName, 'b'.repeat(31));
+  const reset = await pool.save({ mode: 'off', localName: '　 ', peerName: '\t' });
+  assert.equal(reset.config.localName, 'メイン');
+  assert.equal(reset.config.peerName, 'サブ');
+});
+
+test('表示名は振り分け理由・未着手からの切替・停止未確認の進捗だけに使う', async (t) => {
+  const { pool, options, calls } = namedPool(t);
+  const names = { localName: '作業用', peerName: '予備' };
+  await pool.save({ ...config, ...names });
+  const peer = { state: 'online', ready: true, load: load(1024) };
+  for (const [mb, state, destination, label] of [
+    [512, peer, 'peer', '予備'],
+    [1024, peer, 'local', '作業用'],
+    [128, { state: 'offline' }, 'waiting', '作業用'],
+  ]) {
+    const choice = chooseMachine(load(mb), state, names);
+    assert.equal(choice.destination, destination);
+    assert.equal(choice.destination, chooseMachine(load(mb), state).destination);
+    assert.ok(choice.reason.startsWith(label));
+  }
+  pool.probe = async () => ({ local: { load: load(512) }, peer, head: 'revision' });
+  const events = [];
+  const run = {
+    id: 'example',
+    kind: 'question',
+    project: { id: config.projectId },
+    workspace: options.dataDir,
+    rootInstruction: '質問',
+  };
+  const role = { id: 'commander', provider: 'codex', model: 'example', effort: 'medium' };
+  await pool.run(
+    { run, role, signal: new AbortController().signal, onEvent: (message) => events.push(message) },
+    async () => pass,
+  );
+  assert.deepEqual(events, [
+    '予備　予備の方が空きメモリが多いためです',
+    '作業用　予備で未着手を確認し、作業用に切り替えました。',
+  ]);
+  assert.equal(run.machine.destination, 'local');
+  assert.deepEqual(calls[1], {
+    target: config.target,
+    message: {
+      version: protocol,
+      op: 'question',
+      id: run.id,
+      remotePath: config.remotePath,
+      revision: 'revision',
+      instruction: '質問',
+      model: role.model,
+      effort: role.effort,
+    },
+  });
+  const progress = [];
+  await assert.rejects(
+    pool.confirmStop(pool.config, run.id, (...entry) => progress.push(entry)),
+    {
+      code: 'OFFICE_PEER_STOP_UNCONFIRMED',
+      message: /予備での停止.*予備で実行状況/,
+    },
+  );
+  assert.equal(progress[0][0], 'unknown');
+  assert.match(progress[0][1], /予備での停止/);
+  assert.deepEqual(calls[2].message, { op: 'cancel', version: protocol, id: run.id });
+});

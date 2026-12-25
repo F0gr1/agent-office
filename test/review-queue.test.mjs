@@ -1491,6 +1491,19 @@ test('peer review never routes a disabled, mismatched or revoked project or an o
   assert.ok(state.messages.every((m) => m.op === 'review-status'));
 });
 
+test('review waiting reasons identify both configured machines when both lack memory', async (t) => {
+  const { open, pool, state } = peerFixture(t);
+  const queue = open({ machines: pool({ localName: '作業機', peerName: '予備機' }) });
+  state.peer = withFree(299 * MiB);
+  const { id } = queue.enqueue(request())[1];
+  await queue.tick();
+  assert.equal(
+    queue.detail(id).reason,
+    '作業機はレビュー用の空きメモリが不足しています。予備機はレビュー用の空きメモリが不足しています',
+  );
+  assert.equal(state.jobs.length, 0);
+});
+
 test('peer review refuses fresh load changes before either launch without losing commander results', async (t) => {
   const { open, state, deps, calls } = peerFixture(t);
   const queue = open();

@@ -28,7 +28,15 @@ test('loopback handler only enables reviews on listen success; authenticated ide
   writeFileSync(
     join(dir, 'projects.json'),
     JSON.stringify({
-      projects: [{ id: 'demo', label: 'demo', path: repo, reviewRepo: body.repo }],
+      projects: [
+        {
+          id: 'demo',
+          label: 'demo',
+          path: repo,
+          reviewRepo: body.repo,
+          reviewPeerHost: 'review-mac',
+        },
+      ],
     }),
   );
   const env = {
@@ -110,6 +118,8 @@ test('loopback handler only enables reviews on listen success; authenticated ide
   if (process.env.AGENT_OFFICE_WORKER !== '1')
     await assert.rejects(officeReview('review-file', body, fetcher), /未対応/);
   ready();
+  assert.equal(queue.projectFor('demo').reviewPeerHost, 'review-mac');
+  assert.equal(queue.machines.config.mode, 'off');
   assert.equal((await get('state')).capabilities.reviewQueue, true);
   const { token } = await get('session');
   const post = async (path, data, headers = {}) =>

@@ -18,7 +18,12 @@ import { tmpdir } from 'node:os';
 import { setImmediate as turn, setTimeout as delay } from 'node:timers/promises';
 import { Office, workspaceIdentity } from '../orchestrator.mjs';
 import { ReviewQueue, reviewLoadIssue } from '../lib/review-queue.mjs';
-import { ReviewIssue, reviewSnapshot } from '../lib/review-snapshot.mjs';
+import { digest, ReviewIssue, reviewSnapshot } from '../lib/review-snapshot.mjs';
+import { randomUUID } from 'node:crypto';
+import { MachinePool } from '../lib/machines.mjs';
+import { workerReply } from '../lib/machine-worker.mjs';
+import { peerReviewLoadIssue, protocol } from '../lib/machine-policy.mjs';
+import { readProjects } from '../projects.mjs';
 import { cliArgs } from '../lib/codex-runner.mjs';
 
 const GiB = 1024 ** 3;
@@ -1244,4 +1249,537 @@ test('review panel shows order, waiting reason, result, errors and last known st
   assert.match(items.nodes[2].textContent, /未実行.*メモリ/);
   renderReviewQueue(panel, { ...view, error: '保存失敗' }, false);
   assert.match(counts.textContent, /保存失敗.*切断中/);
+});
+
+const MiB = 1024 ** 2;
+const withFree = (bytes) => ({ ...healthy, freeBytes: bytes, availableBytes: bytes });
+const atLimit = withFree(300 * MiB);
+const peerHost = 'review-host';
+const samplePatch = 'diff --git a/file.txt b/file.txt\n+example\n';
+
+// Only the question project has a remote path. No copy of the review repo exists there.
+function peerFixture(t) {
+  const f = fixture(t);
+  const dataDir = f.office.dataDir;
+  const home = join(f.root, 'peer');
+  mkdirSync(home);
+  const question = { id: 'question', path: f.root };
+  const project = {
+    id: 'demo',
+    path: f.repo,
+    reviewRepo: request().repo,
+    reviewPeerHost: peerHost,
+  };
+  const file = join(dataDir, 'projects.json');
+  const register = (fields = {}) =>
+    writeFileSync(
+      file,
+      JSON.stringify({
+        projects: [
+          question,
+          { ...project, ...fields },
+          { ...project, id: 'local', reviewPeerHost: undefined },
+        ],
+      }),
+    );
+  register();
+  const projects = () => readProjects(file);
+  const state = {
+    local: withFree(511 * MiB),
+    peer: atLimit,
+    messages: [],
+    jobs: [],
+    result: pass,
+  };
+  const deps = {
+    home,
+    sample: async () => state.peer,
+    getReviewer: (id) => ({
+      role: { id, ...choice },
+      runner: async (job) => {
+        state.jobs.push(job);
+        job.onSpawn(launch);
+        job.onUsage({ input_tokens: 5 });
+        const result = await state.result;
+        job.onExit(0);
+        return result;
+      },
+    }),
+  };
+  const deliver = (message, signal = new AbortController().signal) =>
+    workerReply(message, signal, deps);
+  function pool(fields = {}) {
+    writeFileSync(
+      join(dataDir, 'machines.json'),
+      JSON.stringify({
+        mode: 'auto',
+        target: peerHost,
+        projectId: question.id,
+        localPath: question.path,
+        remotePath: 'Projects/Question',
+        ...fields,
+      }),
+    );
+    return new MachinePool({
+      dataDir,
+      projects,
+      request: async (host, message, signal) => {
+        state.messages.push({ host, ...message });
+        return (state.send ?? deliver)(message, signal);
+      },
+    });
+  }
+  const machines = pool();
+  const open = (extra) =>
+    f.open({
+      machines,
+      projectFor: (id) => projects().projects.find((p) => p.id === id),
+      sample: async () => state.local,
+      snapshot: async () => ({
+        patch: samplePatch,
+        patchHash: digest(samplePatch),
+        mergeBase: 'c'.repeat(40),
+        verify: async () => {},
+      }),
+      ...extra,
+    });
+  return { ...f, open, state, register, deps, machines, deliver, pool };
+}
+
+test('peer review thresholds, invalid samples and unchanged local reserves', () => {
+  const time = Date.now();
+  const issue = (patch, age = 0) => peerReviewLoadIssue({ ...atLimit, ...patch }, time - age, time);
+  assert.equal(issue({ cpuPercent: 84.99, diskFreeBytes: GiB }, 14999), '');
+  assert.ok(issue(withFree(300 * MiB - 1)));
+  assert.ok(issue({}, 15000));
+  assert.ok(issue({}, -1));
+  for (const key of Object.keys(healthy)) {
+    for (const value of [null, undefined, NaN, -1, Infinity, '0'])
+      assert.ok(issue({ [key]: value }));
+  }
+  for (const patch of [
+    { pressure: 'warning' },
+    { pressure: 'critical' },
+    { swapOutPages: 1 },
+    { cpuPercent: 85 },
+    { diskFreeBytes: GiB - 1 },
+    { freeBytes: GiB },
+  ])
+    assert.ok(issue(patch));
+  for (const [occupied, min] of [
+    [0, 512 * MiB],
+    [1, GiB],
+  ]) {
+    assert.ok(reviewLoadIssue(withFree(min - 1), time, occupied, time));
+    assert.equal(reviewLoadIssue(withFree(min), time, occupied, time), '');
+  }
+});
+
+test('peer review restores both pending stages behind a local-only row and sends only checked data', async (t) => {
+  const { open, state, calls, repo, register, deliver } = peerFixture(t);
+  const { body } = createRepo(repo);
+  register({ reviewPeerHost: undefined });
+  const first = open();
+  const skip = first.enqueue({ ...request(41), projectId: 'local' })[1].id;
+  const { id } = first.enqueue(body)[1];
+  await first.tick();
+  assert.equal(state.messages.length, 0);
+  await first.close();
+  register();
+  for (const [index, role] of ['commander', 'reviewer'].entries()) {
+    const queue = open({ snapshot: reviewSnapshot });
+    assert.equal(queue.detail(id).status, index ? 'review_pending' : 'waiting');
+    await queue.tick();
+    await waitFor(() => !queue.controllers.size);
+    const row = queue.detail(id);
+    assert.equal(row.status, index ? 'completed' : 'review_pending', row.reason);
+    const task = row.tasks[index];
+    assert.equal(task.destination, 'peer');
+    assert.equal(task.peerHost, peerHost);
+    assert.equal(task.role, role);
+    assert.deepEqual(task.launch, launch);
+    assert.deepEqual(task.resolved, choice);
+    assert.equal(task.usage.input_tokens, 5);
+    assert.equal(task.exitCode, 0);
+    assert.ok(task.spawnedAt && task.finishedAt);
+    const [probe, msg] = state.messages.slice(index * 2);
+    assert.deepEqual(probe, { host: peerHost, op: 'review-status', version: protocol, role });
+    assert.deepEqual(msg, {
+      version: protocol,
+      host: peerHost,
+      op: 'review',
+      id: task.attemptId,
+      role,
+      patch: msg.patch,
+      patchHash: digest(msg.patch),
+      ...(index ? { focus: pass.content } : {}),
+    });
+    assert.match(msg.patch, /\+new/);
+    assert.equal(row.patchHash, msg.patchHash);
+    assert.equal(queue.view().items[1].destination, 'peer');
+    assert.doesNotMatch(
+      JSON.stringify(msg),
+      /dirty secret|dot-key|example\/demo|slack|Projects\/|remotePath|workspace|baseOid|headOid/i,
+    );
+    const job = state.jobs[index];
+    assert.deepEqual(job.role, { id: role, ...choice });
+    assert.equal(job.run.kind, 'dot-review');
+    assert.ok(job.run.workspace.includes(task.attemptId));
+    assert.ok(!existsSync(job.run.workspace));
+    assert.deepEqual(JSON.parse(job.prompt.split('\n').at(-1)), {
+      patch: msg.patch,
+      ...(index ? { focus: pass.content } : {}),
+    });
+    assert.equal((await deliver(msg)).status, 'duplicate');
+    assert.equal(queue.detail(skip).status, 'waiting');
+    assert.doesNotMatch(readFileSync(queue.file, 'utf8'), /diff --git|dirty secret/);
+    await queue.close();
+  }
+  assert.notEqual(state.messages[1].id, state.messages[3].id);
+  assert.equal(state.jobs.length, 2);
+  assert.equal(calls.length, 0);
+});
+
+test('peer review never routes a disabled, mismatched or revoked project or an old worker', async (t) => {
+  const { open, pool, state, register, deliver } = peerFixture(t);
+  const queue = open();
+  const { id } = queue.enqueue(request())[1];
+  for (const fields of [
+    { reviewPeerHost: undefined },
+    { reviewPeerHost: 'REVIEW-host' },
+    { reviewPeerHost: peerHost + ' ' },
+    { reviewPeerHost: true },
+    { reviewRepo: 'other/repo' },
+  ]) {
+    register(fields);
+    await queue.tick();
+  }
+  register();
+  for (const config of [
+    { mode: 'off' },
+    { mode: 'monitor', localPath: undefined },
+    { target: '-bad' },
+    { target: 'other-host' },
+    { projectId: 'missing' },
+    { remotePath: '../other' },
+  ]) {
+    queue.machines = pool(config);
+    await queue.tick();
+  }
+  assert.deepEqual(state.messages, []);
+  queue.machines = pool();
+  state.send = async () => ({ version: protocol, busy: false, ready: true, load: healthy });
+  await queue.tick();
+  assert.match(queue.detail(id).reason, /ワーカー/);
+  state.send = async (message) => {
+    const value = await deliver(message);
+    register({ reviewPeerHost: 'other-host' });
+    return value;
+  };
+  await queue.tick();
+  register();
+  state.send = deliver;
+  const save = queue.save;
+  queue.save = (file, rows) => {
+    save(file, rows);
+    if (rows[0].status === 'starting') register({ reviewPeerHost: undefined });
+  };
+  await queue.tick();
+  assert.equal(queue.detail(id).status, 'waiting');
+  assert.deepEqual(queue.detail(id).tasks, []);
+  assert.equal(state.messages.length, 3);
+  assert.ok(state.messages.every((m) => m.op === 'review-status'));
+});
+
+test('peer review refuses fresh load changes before either launch without losing commander results', async (t) => {
+  const { open, state, deps, calls } = peerFixture(t);
+  const queue = open();
+  const { id } = queue.enqueue(request())[1];
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  for (const peer of [
+    withFree(300 * MiB - 1),
+    { ...healthy, swapOutPages: 1 },
+    { ...healthy, pressure: 'warning' },
+  ]) {
+    state.peer = peer;
+    await queue.tick();
+  }
+  assert.ok(state.messages.every((m) => m.op === 'review-status'));
+  for (let index = 0; index < 2; index++) {
+    let count = 0;
+    deps.sample = async () => {
+      if (++count === 1) return atLimit;
+      if (index) t.mock.timers.tick(15000);
+      return index ? healthy : withFree(300 * MiB - 1);
+    };
+    await queue.tick();
+    await turn();
+    assert.equal(count, 2);
+    assert.equal(queue.detail(id).status, index ? 'review_pending' : 'waiting');
+    assert.equal(queue.detail(id).tasks.length, index);
+    assert.equal(state.jobs.length, index);
+    deps.sample = async () => atLimit;
+    await queue.tick();
+    await turn();
+    assert.equal(state.jobs.length, index + 1);
+  }
+  assert.equal(queue.detail(id).status, 'completed');
+  assert.equal(calls.length, 0);
+});
+
+test('peer review checks the post-run HEAD and rejects changed or unsafe input before SSH', async (t) => {
+  const { open, state, repo, deliver } = peerFixture(t);
+  const { body, ref, ancestor } = createRepo(repo);
+  const queue = open({ snapshot: reviewSnapshot });
+  const { id } = queue.enqueue(body)[1];
+  state.send = async (message, signal) => {
+    const response = await deliver(message, signal);
+    if (message.op === 'review') ref('refs/pull/42/head', ancestor);
+    return response;
+  };
+  await queue.tick();
+  await waitFor(() => !queue.controllers.size);
+  assert.equal(queue.detail(id).status, 'failed');
+  assert.match(queue.detail(id).reason, /固定HEAD/);
+  assert.equal(queue.detail(id).tasks[0].result, undefined);
+  for (const [i, patch] of [samplePatch + 'password=example', samplePatch + 'changed'].entries()) {
+    const next = queue.enqueue(request(46 + i))[1];
+    queue.snapshot = async () => ({
+      patch,
+      patchHash: i ? digest(samplePatch) : digest(patch),
+      verify: async () => {},
+    });
+    await queue.tick();
+    assert.equal(queue.detail(next.id).status, 'failed');
+  }
+  assert.equal(state.messages.filter((m) => m.op === 'review').length, 1);
+});
+
+for (let attempt = 1; attempt <= 3; attempt++) {
+  test('peer review shares the question lock and global slots ' + attempt, async (t) => {
+    const { open, calls, deliver, deps, state } = peerFixture(t);
+    const gate = Promise.withResolvers();
+    state.result = gate.promise;
+    const queue = open();
+    const [first, second, third] = [42, 43, 44].map((pr) => queue.enqueue(request(pr))[1].id);
+    state.local = withFree(512 * MiB);
+    await Promise.all([queue.tick(), queue.tick()]);
+    await turn();
+    assert.equal(queue.detail(first).tasks[0].destination, 'local');
+    assert.equal(queue.detail(second).tasks[0].destination, 'peer');
+    assert.equal(queue.detail(third).status, 'waiting');
+    assert.equal(queue.view().running, 2);
+    assert.equal(state.jobs.length, 1);
+    assert.equal(calls.length, 1);
+    const job = state.jobs[0];
+    assert.deepEqual(readdirSync(job.run.workspace), []);
+    assert.equal(statSync(job.run.workspace).mode & 0o777, 0o500);
+    const question = {
+      version: protocol,
+      op: 'question',
+      id: randomUUID(),
+      model: 'test',
+      effort: 'high',
+      instruction: 'example',
+      remotePath: '.local',
+      revision: '0'.repeat(40),
+    };
+    deps.getRunner = t.mock.fn(() => async () => pass);
+    assert.equal((await deliver(question)).status, 'refused');
+    assert.equal(deps.getRunner.mock.callCount(), 0);
+    assert.equal((await deliver({ ...state.messages[1], id: randomUUID() })).status, 'refused');
+    gate.resolve(pass);
+    calls[0].resolve(pass);
+    await turn();
+    assert.equal(queue.detail(second).status, 'review_pending');
+    const activeQuestion = deliver({ ...question, id: randomUUID() });
+    const response = await deliver({ ...state.messages[1], id: randomUUID() });
+    assert.equal(response.status, 'refused');
+    await activeQuestion;
+    assert.equal(deps.getRunner.mock.callCount(), 1);
+    assert.equal(state.jobs.length, 1);
+  });
+
+  test(
+    'peer review lost reply or unconfirmed stop stays reserved across restart ' + attempt,
+    async (t) => {
+      const { open, state, deliver, calls } = peerFixture(t);
+      const queue = open();
+      const { id } = queue.enqueue(request())[1];
+      const late = Promise.withResolvers();
+      state.send = async (message, signal) => {
+        if (message.op === 'review-status') return deliver(message, signal);
+        if (message.op === 'cancel') throw Error('offline');
+        const result = await deliver(message, signal);
+        if (attempt === 1) throw Error('disconnect');
+        if (attempt === 2) return { ...result, patchHash: 'wrong' };
+        await late.promise;
+        throw Error('connection closed');
+      };
+      await queue.tick();
+      await turn();
+      if (attempt === 3) {
+        queue.cancel(id);
+        late.resolve();
+        await turn();
+        assert.equal(state.messages.at(-1).op, 'cancel');
+        assert.equal(state.messages.at(-1).id, queue.detail(id).tasks[0].attemptId);
+      }
+      const row = queue.detail(id);
+      assert.equal(row.status, 'needs_attention');
+      assert.equal(row.tasks[0].finishedAt, undefined);
+      assert.equal(row.tasks[0].result, undefined);
+      await queue.close();
+      const restored = open();
+      state.local = healthy;
+      await restored.tick();
+      assert.equal(restored.busy, true);
+      assert.equal(restored.detail(id).status, 'needs_attention');
+      assert.equal(restored.enqueue(request())[1].id, id);
+      assert.equal(state.jobs.length, 1);
+      assert.equal(calls.length, 0);
+      assert.equal(restored.confirmStopped(id).status, 'cancelled');
+      await restored.tick();
+      assert.equal(calls.length, 0);
+    },
+  );
+
+  test(
+    'peer review cancellation reserves the attempt before delayed delivery ' + attempt,
+    async (t) => {
+      const { open, state, deliver } = peerFixture(t);
+      const queue = open();
+      const { id } = queue.enqueue(request())[1];
+      state.send = (message, signal) =>
+        message.op === 'review'
+          ? new Promise((_, reject) =>
+              signal.addEventListener('abort', () => reject(Error('abort'))),
+            )
+          : deliver(message, signal);
+      await queue.tick();
+      const task = queue.detail(id).tasks[0];
+      assert.equal(queue.cancel(id).status, 'cancelling');
+      await turn();
+      assert.equal(queue.detail(id).status, 'cancelled');
+      assert.deepEqual(state.messages[2], {
+        host: peerHost,
+        op: 'cancel',
+        version: protocol,
+        id: task.attemptId,
+      });
+      assert.equal((await deliver(state.messages[1])).status, 'duplicate');
+      assert.equal(state.jobs.length, 0);
+      assert.equal(queue.busy, false);
+    },
+  );
+}
+
+test('peer review shutdown with a late response never releases an unconfirmed attempt', async (t) => {
+  const { open, state, calls } = peerFixture(t);
+  const gate = Promise.withResolvers();
+  state.result = gate.promise;
+  const queue = open();
+  const { id } = queue.enqueue(request())[1];
+  await queue.tick();
+  await turn();
+  const closing = queue.close();
+  queue.finishClose(true);
+  await closing;
+  const restored = open();
+  state.local = healthy;
+  gate.resolve(pass);
+  await turn();
+  await restored.tick();
+  assert.equal(restored.detail(id).status, 'needs_attention');
+  assert.equal(restored.detail(id).tasks[0].result, undefined);
+  assert.equal(state.jobs.length, 1);
+  assert.equal(calls.length, 0);
+});
+
+test('peer review accepts only safe results with verified launch evidence', async (t) => {
+  const { open, state, deliver } = peerFixture(t);
+  const queue = open();
+  for (const [i, extra] of [
+    { launch: { ...launch, readOnly: false } },
+    { launch: { ...launch, effort: 'high' } },
+    { exitCode: 1 },
+    { result: { ...pass, content: 'xoxb-fixture-token' } },
+    {},
+  ].entries()) {
+    const { id } = queue.enqueue(request(50 + i))[1];
+    if (i === 4) state.result = { ...pass, summary: 'password=hidden' };
+    state.send = async (message, signal) => {
+      const result = await deliver(message, signal);
+      return message.op === 'review' ? { ...result, ...extra } : result;
+    };
+    await queue.tick();
+    await turn();
+    assert.equal(queue.detail(id).status, 'failed');
+    assert.equal(queue.detail(id).tasks[0].result, undefined);
+  }
+  assert.doesNotMatch(readFileSync(queue.file, 'utf8'), /xoxb-|password=hidden/);
+});
+
+test('peer review confirms an already running worker stopped over a separate connection', async (t) => {
+  const { open, state, deps, deliver } = peerFixture(t);
+  const queue = open();
+  const { id } = queue.enqueue(request())[1];
+  const started = Promise.withResolvers();
+  deps.getReviewer = (role) => ({
+    role: { id: role, ...choice },
+    runner: ({ signal, run, onSpawn }) => {
+      onSpawn(launch);
+      started.resolve(run.workspace);
+      return new Promise((_, reject) =>
+        signal.addEventListener('abort', () => reject(Error('stopped'))),
+      );
+    },
+  });
+  let remote;
+  state.send = (message, signal) => {
+    if (message.op !== 'review') return deliver(message, signal);
+    remote = deliver(message); // The original SSH abort does not reach this worker.
+    return new Promise((_, reject) =>
+      signal.addEventListener('abort', () => reject(Error('offline'))),
+    );
+  };
+  await queue.tick();
+  const workspace = await started.promise;
+  assert.equal(queue.cancel(id).status, 'cancelling');
+  assert.equal((await remote).status, 'cancelled');
+  await waitFor(() => !queue.controllers.size);
+  assert.equal(queue.detail(id).status, 'cancelled');
+  assert.equal(state.messages.at(-1).op, 'cancel');
+  assert.equal(state.messages.at(-1).id, queue.detail(id).tasks[0].attemptId);
+  assert.ok(!existsSync(workspace));
+  assert.ok(!existsSync(join(deps.home, '.local/share/agent-office-peer/running')));
+});
+
+test('peer review rechecks route, observation age and local storage before dispatch', async (t) => {
+  const { open, state, deliver, machines } = peerFixture(t);
+  const queue = open();
+  const { id } = queue.enqueue(request())[1];
+  state.local = { ...atLimit, diskFreeBytes: GiB - 1 };
+  await queue.tick();
+  assert.equal(state.messages.length, 0);
+  state.local = atLimit;
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  state.send = async (message) => {
+    const data = await deliver(message);
+    t.mock.timers.tick(15000);
+    return data;
+  };
+  await queue.tick();
+  assert.equal(queue.detail(id).status, 'waiting');
+  state.send = async (message) => {
+    const data = await deliver(message);
+    machines.config = { ...machines.config, target: 'another-host' };
+    return data;
+  };
+  await queue.tick();
+  assert.deepEqual(
+    state.messages.map((m) => m.op),
+    ['review-status', 'review-status'],
+  );
+  assert.deepEqual(queue.detail(id).tasks, []);
 });

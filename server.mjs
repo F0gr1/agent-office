@@ -108,6 +108,7 @@ const expedition = new Expedition({
 
 const reviews = new ReviewQueue({
   office,
+  machines,
   projectFor: registeredProject,
   exclusiveBusy: () => Boolean(expedition.controller),
 });
@@ -323,6 +324,7 @@ function registeredProject(id) {
       return {
         ...project,
         reviewRepo: selected.reviewRepo,
+        reviewPeerHost: selected.reviewPeerHost,
         registeredPath: selected.path,
         available: true,
       };

@@ -35,6 +35,9 @@ export function readProjects(file) {
       label: project.label,
       path: project.path,
       ...(typeof project.reviewRepo === 'string' ? { reviewRepo: project.reviewRepo } : {}),
+      ...(typeof project.reviewPeerHost === 'string'
+        ? { reviewPeerHost: project.reviewPeerHost }
+        : {}),
       available: isAvailableDirectory(project.path),
     })),
   };

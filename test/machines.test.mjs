@@ -386,7 +386,7 @@ test('会社Macで送信後にも負荷とパスを検査し、実行中は別�
   assert.equal((await send({ op: 'status' })).busy, false);
 });
 test('SSHの引数は固定し、質問やパスは標準入力だけに渡す', async (t) => {
-  const request = {
+  let request = {
     op: 'question',
     version: protocol,
     instruction: '改行\n「$変数」',
@@ -400,8 +400,9 @@ test('SSHの引数は固定し、質問やパスは標準入力だけに渡す',
       'exec "$HOME/.local/share/agent-office-peer/worker"',
     ]);
     assert.ok(args.includes('BatchMode=yes') && args.includes('StrictHostKeyChecking=yes'));
-    assert.ok(!args.join(' ').includes(request.instruction));
-    assert.ok(!args.join(' ').includes(request.remotePath));
+    for (const value of [request.instruction, request.remotePath, request.patch].filter(Boolean))
+      assert.ok(!args.join(' ').includes(value));
+    assert.equal(options.timeout, request.op === 'review-status' ? 12000 : 31 * 60 * 1000);
     assert.ok(!options.shell);
     return {
       stdin: {
@@ -419,8 +420,12 @@ test('SSHの引数は固定し、質問やパスは標準入力だけに渡す',
     syncBuiltinESMExports();
   });
   assert.deepEqual(await sshRequest(config.target, request), { version: 1 });
+  request = { op: 'review-status', version: protocol, role: 'commander' };
+  await sshRequest(config.target, request);
+  request = { ...request, op: 'review', patch: 'diff --git a/example b/example' };
+  await sshRequest(config.target, request);
   assert.throws(() => sshRequest('-V', request), { status: 400 });
-  assert.equal(mock.mock.callCount(), 1);
+  assert.equal(mock.mock.callCount(), 3);
 });
 
 test('ワーカーが読み取り専用のCLIを使い、質問の回答と使用量をメインへ返す', async (t) => {

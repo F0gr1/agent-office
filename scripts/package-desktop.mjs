@@ -11,6 +11,7 @@ import {
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { packager } from '@electron/packager';
+import { appLauncher } from './mac-app-identity.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const readerSource = join(root, 'services', 'ai-reader');
@@ -24,6 +25,11 @@ if (
 const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
 const buildRoot = join(root, '.desktop-build');
 mkdirSync(buildRoot, { recursive: true });
+const bundleId = 'jp.agentoffice.local';
+const identityFile = join(buildRoot, 'signing-identity');
+const identity = existsSync(identityFile) ? readFileSync(identityFile, 'utf8').trim() : '-';
+if (identity !== '-' && !/^[a-f0-9]{40}$/i.test(identity))
+  throw new Error('署名用の証明書の指紋を確認してください。');
 const staging = mkdtempSync(join(buildRoot, 'package-'));
 const app = join(staging, 'app'),
   backend = join(staging, 'backend');
@@ -133,13 +139,25 @@ try {
   writeFileSync(join(backend, 'codex-history.json'), JSON.stringify({ syncedAt: null, items: [] }));
   const result = await packager({
     dir: app,
-    out: join(root, 'dist-desktop'),
+    out: process.argv.includes('--stage')
+      ? mkdtempSync(join(buildRoot, 'candidate-'))
+      : join(root, 'dist-desktop'),
     name: 'Agent Office',
     executableName: 'Agent Office',
     platform: 'darwin',
     arch: process.arch,
     electronVersion: manifest.devDependencies.electron,
-    appBundleId: 'jp.agentoffice.local',
+    appBundleId: bundleId,
+    extendInfo: {
+      NSLocalNetworkUsageDescription:
+        '指定したMacにSSHで接続し、負荷の確認と許可したプロジェクトの質問処理を行います。',
+    },
+    afterExtract: [
+      async ({ buildPath }) => {
+        const launcher = join(buildPath, 'Electron.app', 'Contents', 'MacOS', 'Electron');
+        writeFileSync(launcher, appLauncher(readFileSync(launcher), bundleId));
+      },
+    ],
     appVersion: manifest.version,
     appCategoryType: 'public.app-category.developer-tools',
     icon: join(root, 'desktop', 'assets', 'AgentOffice.icns'),
@@ -149,13 +167,15 @@ try {
     prune: false,
     download: { cacheRoot: join(root, '.cache', 'electron') },
     osxSign: {
-      identity: '-',
-      identityValidation: false,
+      identity,
+      identityValidation: identity !== '-',
+      continueOnError: false,
       hardenedRuntime: false,
       preEmbedProvisioningProfile: false,
       preAutoEntitlements: false,
       optionsForFile: () => ({
         entitlements: join(root, 'desktop', 'entitlements.plist'),
+        timestamp: 'none',
         hardenedRuntime: false,
       }),
     },

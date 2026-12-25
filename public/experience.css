@@ -1257,6 +1257,7 @@ label[for='quick-text'] {
   display: flex;
 }
 
+#review-queue,
 #times-panel {
   background: var(--panel);
   color: var(--ink);
@@ -1270,6 +1271,21 @@ label[for='quick-text'] {
   line-height: 1.6;
   overflow-wrap: anywhere;
 }
+#review-queue summary {
+  cursor: pointer;
+  padding-block: 10px;
+}
+#review-items {
+  margin: 4px 0;
+  padding-left: 2em;
+  max-height: 16rem;
+  overflow: auto;
+}
+#review-items li {
+  border-top: 1px solid var(--line);
+  padding: 8px 0;
+}
+#review-queue[hidden],
 #times-panel[hidden] {
   display: none;
 }

@@ -34,6 +34,7 @@ export function readProjects(file) {
       id: project.id,
       label: project.label,
       path: project.path,
+      ...(typeof project.reviewRepo === 'string' ? { reviewRepo: project.reviewRepo } : {}),
       available: isAvailableDirectory(project.path),
     })),
   };

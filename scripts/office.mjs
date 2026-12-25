@@ -2,7 +2,13 @@ import { isAbsolute } from 'node:path';
 import { readFileSync, statSync } from 'node:fs';
 import { openOfficeWindow } from '../lib/office-window.mjs';
 import { assertOfficeIntake } from '../lib/office-boundary.mjs';
-import { ensureOffice, localOrigin, readOffice, submitToOffice } from '../lib/office-client.mjs';
+import {
+  ensureOffice,
+  localOrigin,
+  readOffice,
+  submitToOffice,
+  officeReview,
+} from '../lib/office-client.mjs';
 import { projectSetupInstruction } from '../public/project-setup.js';
 
 const args = process.argv.slice(2);
@@ -10,6 +16,12 @@ const values = {};
 try {
   for (let i = 0; i < args.length; i++) {
     const flag = args[i];
+    if (flag.startsWith('--review') && Object.hasOwn(values, flag.slice(2)))
+      throw Error('レビュー操作が重複しています');
+    if (flag === '--reviews') {
+      values.reviews = true;
+      continue;
+    }
     if (flag === '--question') {
       values.question = true;
       continue;
@@ -25,6 +37,10 @@ try {
     if (
       ![
         '--workspace',
+        '--review-file',
+        '--review-status',
+        '--review-cancel',
+        '--review-confirm-stopped',
         '--instruction-file',
         '--project-purpose-file',
         '--undecided-tech-file',
@@ -47,7 +63,26 @@ try {
   const port = Number(values.port || 4317);
   if (process.env.AGENT_OFFICE_WORKER === '1' && !values.status && !values.state)
     assertOfficeIntake();
-  if (values.status || values.show || values.state) {
+  const review = Object.keys(values).find((key) => key.startsWith('review'));
+  if (review) {
+    assertOfficeIntake();
+    if (
+      port !== 4317 ||
+      Object.keys(values).some((key) => ![review, 'noOpen', 'port'].includes(key))
+    )
+      throw Error('レビュー専用の操作を1つだけ指定してください');
+    let input = values[review];
+    if (review === 'review-file') {
+      try {
+        if (!isAbsolute(input) || !statSync(input).isFile() || statSync(input).size > 4096)
+          throw Error();
+        input = JSON.parse(readFileSync(input, 'utf8'));
+      } catch {
+        throw Error('4KiB以内のレビューJSONファイルを絶対パスで指定してください');
+      }
+    }
+    console.log(JSON.stringify(await officeReview(review, input), null, 2));
+  } else if (values.status || values.show || values.state) {
     if (values.show) await ensureOffice(port, { preferDesktop: values.noOpen ? 'pets' : true });
     const state = await readOffice(localOrigin(port));
     if (values.state) {

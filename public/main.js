@@ -23,6 +23,7 @@ import { roleOrder as baseRoleOrder, optionalRoles, roleDefaults } from './roles
 import { avatars } from './avatars.js';
 import {
   createExperience,
+  renderReviewQueue,
   displayRunStatus,
   stoppingView,
   selectionAfterUpdate,
@@ -1615,7 +1616,19 @@ function renderActivity() {
   ui.activity.replaceChildren(fragment);
 }
 
+function renderReviews() {
+  const queue = state.reviewQueue;
+  const panel = $('review-queue');
+  panel.hidden = !queue;
+  if (!queue) return;
+  const signature = JSON.stringify([connected, queue]);
+  if (rendered.reviews === signature) return;
+  rendered.reviews = signature;
+  renderReviewQueue(panel, queue, connected);
+}
+
 function render() {
+  renderReviews();
   const warning = $('storage-warning');
   const message = state.storageError?.message || '';
   if (warning.textContent !== message) warning.textContent = message;
@@ -1677,7 +1690,7 @@ function acceptState(next) {
   if (!next || typeof next !== 'object') throw new Error('状態を読み取れませんでした。');
   const previousStatus = selectedRun()?.status;
   const previousEscalation = selectedRun()?.escalation?.createdAt;
-  state = { ...state, ...next };
+  state = { ...state, ...next, reviewQueue: next.reviewQueue };
   const all = runs();
   const previousRunId = selectedRunId;
   selectedRunId = selectionAfterUpdate(all, selectedRunId, next.activeRunId);
@@ -2427,7 +2440,7 @@ const refreshSuggestions = mountSuggestions(mutate);
 const machines = mountMachines(mutate);
 const refreshExpedition = mountExpedition({
   mutate,
-  busy: () => !!state.activeRunId,
+  busy: () => !!(state.activeRunId || state.reviewQueue?.running || state.reviewQueue?.attention),
   draft(item) {
     ui.taskKind.value = 'ordinary';
     ui.taskKind.dispatchEvent(new Event('change', { bubbles: true }));

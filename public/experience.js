@@ -162,6 +162,57 @@ const pages = [
   ['services', '作成したサービス', '◇'],
 ];
 
+export function renderReviewQueue(panel, queue, connected) {
+  const labels = {
+    waiting: '待機・未実行',
+    preparing: '準備中',
+    starting: '起動中',
+    running: '実行中',
+    review_pending: '指揮官完了・レビュー待機',
+    cancelling: '取消中',
+    completed: '完了',
+    cancelled: '取消済み',
+    failed: '失敗',
+    needs_attention: '要確認',
+  };
+  const verdicts = { pass: '指摘なし', revise: '指摘あり', blocked: '判定保留' };
+  const first = queue.items.find((item) => ['waiting', 'review_pending'].includes(item.status));
+  panel.querySelector('#review-counts').textContent = [
+    'PRレビュー',
+    '実行中 ' + queue.running + '件',
+    '待機 ' + queue.waiting + '件',
+    queue.attention ? '要確認 ' + queue.attention + '件' : '',
+    queue.error || first?.reason,
+    connected ? '' : '切断中・前回の情報',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  const list = panel.querySelector('#review-items');
+  list.replaceChildren(
+    ...queue.items.map((item) => {
+      const entry = node(
+        'li',
+        [
+          item.repo + ' #' + item.pr,
+          item.headOid.slice(0, 8),
+          labels[item.status],
+          item.status === 'running' ? (item.role === 'commander' ? '指揮官' : 'レビュワー') : '',
+          item.reason,
+          verdicts[item.verdict],
+        ]
+          .filter(Boolean)
+          .join(' · '),
+      );
+      entry.value = item.sequence;
+      return entry;
+    }),
+  );
+  if (!queue.items.length)
+    list.append(
+      node('li', queue.error ? 'レビュー履歴を表示できません' : 'レビューの依頼はありません'),
+    );
+}
+
 export function createExperience(api) {
   const main = document.querySelector('.main-content');
   const nav = document.querySelector('.rail-nav');

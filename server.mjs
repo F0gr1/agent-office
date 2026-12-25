@@ -14,6 +14,7 @@ import { officeSettings, fixedCommander, refreshCodexCatalog } from './lib/model
 import { companionSnapshot } from './lib/companion-snapshot.mjs';
 import { SuggestionFeed } from './lib/suggestion-feed.mjs';
 import { MachinePool } from './lib/machines.mjs';
+import { ReviewQueue } from './lib/review-queue.mjs';
 import http from 'node:http';
 import { ProjectAutomation, persistedRun } from './lib/project-automation.mjs';
 import { notionClient, takeNotionToken } from './lib/notion-automation.mjs';
@@ -99,7 +100,16 @@ const expedition = new Expedition({
     return judgeWithCommander(runner, role, rows, signal, slackDraft);
   },
   officeBusy: () =>
-    !!office.storageError || office.controllers.size > 0 || !!office.state().activeRunId,
+    !!office.storageError ||
+    !!office.reviewQueue?.busy ||
+    office.controllers.size > 0 ||
+    !!office.state().activeRunId,
+});
+
+const reviews = new ReviewQueue({
+  office,
+  projectFor: registeredProject,
+  exclusiveBusy: () => Boolean(expedition.controller),
 });
 
 const suggestions = new SuggestionFeed(office, expedition);
@@ -182,6 +192,8 @@ function acceptRun(body, slackIntake, automationIntake) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     throw new RequestError(400, '入力形式が不正です');
   }
+  if (['requestKey', 'headOid', 'baseOid', 'reviewId'].some((key) => Object.hasOwn(body, key)))
+    throw new RequestError(400, 'PRレビューは専用受付を使用してください');
   const receipt =
     body.requestId !== undefined || body.action !== undefined
       ? receiptFor(body, office.receipts)
@@ -308,7 +320,12 @@ function registeredProject(id) {
   if (selected.available) {
     try {
       const { project } = resolveProjectInput({ workspace: selected.path, projectId: id }, catalog);
-      return { ...project, registeredPath: selected.path, available: true };
+      return {
+        ...project,
+        reviewRepo: selected.reviewRepo,
+        registeredPath: selected.path,
+        available: true,
+      };
     } catch (error) {
       if (
         !(error instanceof InputError) &&
@@ -322,6 +339,7 @@ function registeredProject(id) {
 const officeBusy = () =>
   Boolean(
     office.storageError ||
+      office.reviewQueue?.busy ||
       expedition.controller ||
       office.controllers.size ||
       office.state().activeRunId,
@@ -405,6 +423,7 @@ function serveStatic(pathname, res) {
   res.end(readFileSync(file));
 }
 
+let shuttingDown = false;
 const server = http.createServer(async (req, res) => {
   try {
     if (!isLocalRequest(req)) return json(res, 403, { error: 'このアプリはローカル専用です' });
@@ -414,6 +433,10 @@ const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, origin);
     setSecurityHeaders(res);
     if (req.method === 'GET') {
+      if (office.reviewQueue && url.pathname === '/api/reviews')
+        return json(res, 200, reviews.view());
+      const review = url.pathname.match(/^\/api\/reviews\/([a-f0-9-]{36})$/);
+      if (office.reviewQueue && review) return json(res, 200, reviews.detail(review[1]));
       if (url.pathname === '/api/times') return json(res, 200, slack?.receiver.reviews() ?? null);
       if (url.pathname === '/api/project-automation')
         return json(res, 200, automation.view(url.searchParams.get('projectId')));
@@ -475,6 +498,7 @@ const server = http.createServer(async (req, res) => {
       return serveStatic(url.pathname, res);
     }
     if (req.method !== 'POST') return json(res, 405, { error: '未対応の操作です' });
+    if (shuttingDown) return json(res, 503, { error: 'Officeを終了しています' });
     if (!hasValidToken(req))
       return json(res, 403, { error: '画面を再読み込みしてから操作してください' });
     if (!String(req.headers['content-type']).includes('application/json')) {
@@ -483,8 +507,27 @@ const server = http.createServer(async (req, res) => {
 
     const body = await readJsonBody(
       req,
-      ['/api/runs', '/api/questions'].includes(url.pathname) ? 18 * 1024 * 1024 : 750000,
+      url.pathname.startsWith('/api/reviews')
+        ? 4096
+        : ['/api/runs', '/api/questions'].includes(url.pathname)
+          ? 18 * 1024 * 1024
+          : 750000,
     );
+    if (shuttingDown) return json(res, 503, { error: 'Officeを終了しています' });
+    if (office.reviewQueue && url.pathname === '/api/reviews')
+      return json(res, ...reviews.enqueue(body));
+    const cancelReview = url.pathname.match(/^\/api\/reviews\/([a-f0-9-]{36})\/cancel$/);
+    if (office.reviewQueue && cancelReview) {
+      if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length)
+        throw new RequestError(400, '取消には空のJSONオブジェクトを指定してください');
+      return json(res, 200, reviews.cancel(cancelReview[1]));
+    }
+    const confirmStopped = url.pathname.match(/^\/api\/reviews\/([a-f0-9-]{36})\/confirm-stopped$/);
+    if (office.reviewQueue && confirmStopped) {
+      if (body?.confirmedStopped !== true || Object.keys(body).length !== 1)
+        throw new RequestError(400, '担当の停止と一時領域の後始末を確認してください');
+      return json(res, 200, reviews.confirmStopped(confirmStopped[1]));
+    }
     if (url.pathname === '/api/machines/status') return json(res, 200, await machines.status());
     if (url.pathname === '/api/machines/check') return json(res, 200, await machines.status(true));
     if (url.pathname === '/api/machines/config') return json(res, 200, await machines.save(body));
@@ -652,6 +695,8 @@ const server = http.createServer(async (req, res) => {
 
 let slack;
 server.listen(port, '127.0.0.1', () => {
+  if (shuttingDown) return;
+  if (port === 4317) reviews.open();
   try {
     if (port === 4317) automation.open();
     slack = connectSlack();
@@ -665,16 +710,20 @@ server.on('error', (error) => {
   process.exitCode = 1;
 });
 
-function shutdown() {
+async function shutdown() {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  const drained = reviews.close();
   automation.close();
   slack?.close();
   expedition.close();
   aiReaderService.shutdown();
   for (const id of office.controllers.keys()) office.cancel(id);
   if (office.storageError) office.persist();
-  server.close();
   void hostServices.close();
   setTimeout(() => process.exit(0), 3000).unref();
+  await drained;
+  server.close();
 }
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);

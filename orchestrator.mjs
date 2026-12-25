@@ -67,7 +67,7 @@ function writeSnapshot(file, data) {
   }
 }
 
-function workspaceIdentity(path) {
+export function workspaceIdentity(path) {
   try {
     // Keep the spelling used by resolveProjectInput and the intake ledgers.
     // Native realpath can change case on macOS. Use it only for conflict checks.
@@ -88,7 +88,7 @@ function workspaceIdentity(path) {
   }
 }
 
-function conflicts(kind, workspace, active, other) {
+export function conflicts(kind, workspace, active, other) {
   return (
     !['ordinary', 'question'].includes(kind) ||
     !['ordinary', 'question'].includes(active.kind) ||
@@ -201,6 +201,20 @@ export class Office {
       ['running', 'queued'].includes(run.status)
     );
   }
+  conflictsWithRuns(kind, target, exclusive = false) {
+    return this.runs.some((run) => {
+      if (!this.busy(run)) return false;
+      const current = workspaceIdentity(run.workspace);
+      const original = this.workspaceSnapshots.get(run);
+      return (
+        exclusive ||
+        conflicts(kind, target, run, current) ||
+        !original ||
+        current.nativePath !== original.nativePath ||
+        current.id !== original.id
+      );
+    });
+  }
   state() {
     const busy = this.runs.filter((run) => this.busy(run));
     // Reuse snapshots for frequent UI updates. Intake always rechecks live paths.
@@ -213,12 +227,15 @@ export class Office {
     };
     return {
       storageError: this.storageError,
+      ...(this.reviewQueue ? { reviewQueue: this.reviewQueue.view(10) } : {}),
       runs: this.runs,
       blockedContinuationIds: this.runs
-        .filter((run) =>
-          busy.some((other) =>
-            conflicts(run.kind || 'ordinary', snapshot(run), other, snapshot(other)),
-          ),
+        .filter(
+          (run) =>
+            this.reviewQueue?.conflicts(run.kind || 'ordinary', snapshot(run)) ||
+            busy.some((other) =>
+              conflicts(run.kind || 'ordinary', snapshot(run), other, snapshot(other)),
+            ),
         )
         .map((run) => run.id),
       activeRunId: this.runs.find((r) => ['running', 'queued'].includes(r.status))?.id || null,
@@ -232,6 +249,7 @@ export class Office {
         modelSelection: true,
         questions: true,
         expedition: true,
+        reviewQueue: Boolean(this.reviewQueue),
       },
       runtime: { available: this.runtime.available, version: this.runtime.version },
       workspaceRoot: this.workspaceRoot,
@@ -386,21 +404,10 @@ export class Office {
         })),
       };
     }
-    const busy = this.runs.filter((run) => this.busy(run));
+    const exclusive = Boolean(slackIntake || automationIntake || candidateId);
     if (
-      busy.some((run) => {
-        const current = workspaceIdentity(run.workspace);
-        const original = this.workspaceSnapshots.get(run);
-        return (
-          slackIntake ||
-          automationIntake ||
-          candidateId ||
-          conflicts(kind, target, run, current) ||
-          !original ||
-          current.nativePath !== original.nativePath ||
-          current.id !== original.id
-        );
-      })
+      this.conflictsWithRuns(kind, target, exclusive) ||
+      this.reviewQueue?.conflicts(kind, target, exclusive)
     )
       throw Object.assign(
         Error('実行中の依頼と並行できません。独立した作業フォルダを選ぶか、終了を待ってください。'),

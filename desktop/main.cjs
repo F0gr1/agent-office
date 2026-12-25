@@ -279,7 +279,10 @@ async function quitRisk() {
   const count = Array.isArray(state.runs)
     ? state.runs.filter((run) => ['running', 'queued'].includes(run.status)).length
     : Number(Boolean(state.activeRunId));
-  return { count, unsaved: Boolean(state.storageError) };
+  return {
+    count: count + (state.reviewQueue?.running || 0),
+    unsaved: Boolean(state.storageError || state.reviewQueue?.unsaved),
+  };
 }
 
 async function requestQuit() {

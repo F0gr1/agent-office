@@ -153,7 +153,7 @@ async function ensureServer({
       if (!force) {
         const state = await inspect(origin, fetcher);
         if (!state) throw new Error('作業状態を確認できないため停止していません。');
-        if (state.storageError) {
+        if (state.storageError || state.reviewQueue?.unsaved) {
           const error = new Error(
             '未保存の作業があります。空き容量を確保し、保存が完了してから終了してください。',
           );
@@ -162,6 +162,7 @@ async function ensureServer({
         }
         if (
           state.activeRunId ||
+          state.reviewQueue?.running ||
           state.runs.some((run) => ['running', 'queued'].includes(run.status))
         ) {
           const error = new Error(

@@ -85,6 +85,18 @@ try {
   mkdirSync(join(backend, 'lib'));
   for (const file of readdirSync(join(root, 'lib')).filter((file) => file.endsWith('.mjs')))
     cpSync(join(root, 'lib', file), join(backend, 'lib', file));
+  // The desktop backend parses guides locally. Ship only the parser and its notices.
+  for (const file of [
+    'parse5',
+    'entities',
+    'prettier/package.json',
+    'prettier/LICENSE',
+    'prettier/THIRD-PARTY-NOTICES.md',
+    'prettier/plugins/acorn.mjs',
+  ])
+    cpSync(join(root, 'node_modules', file), join(backend, 'node_modules', file), {
+      recursive: true,
+    });
   const readerRoot = join(backend, 'services', 'ai-reader');
   mkdirSync(readerRoot, { recursive: true });
   for (const file of [

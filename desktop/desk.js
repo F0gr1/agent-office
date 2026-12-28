@@ -83,6 +83,7 @@
       !!localStorage.getItem(pendingKey);
   }
   function clearDetail() {
+    document.querySelectorAll?.('.artifact-view[open]').forEach((view) => view.close());
     current = key = null;
     draft.value = '';
     action.replaceChildren();
@@ -143,10 +144,26 @@
     $('compose').hidden = false;
     chooseAction();
   }
+  function renderFiles(data) {
+    if (!data.artifacts?.length) return;
+    const load = (artifactId) => api.desk('artifact', { runId: data.target.runId, artifactId });
+    report.append(window.OfficeMarkdown.artifactButtons(data.artifacts, load));
+    const preview = data.artifacts.find((file) => file.id === 'preview');
+    if (preview)
+      add(report, 'button', preview.label + ' を開く').onclick = async () => {
+        const seq = sequence;
+        try {
+          await load(preview.id);
+        } catch (e) {
+          if (seq === sequence) feedback(e.message + ' 「更新」で再確認できます。');
+        }
+      };
+  }
   function renderRecords(data) {
     const question = data.kind === 'question';
     add(report, 'h2', data.label + ' · ' + (question ? '質問' : '依頼') + 'の履歴').className =
       'record-heading';
+    renderFiles(data);
     add(report, 'small', time(data.createdAt) + ' · ' + data.target.runId.slice(0, 8));
     const section = add(report, 'div', '');
     section.className = 'record';
@@ -333,27 +350,7 @@
         'p',
         data.tasks.length ? '途中の成果を表示しています。' : 'まだ成果はありません。',
       );
-    const seq = sequence;
-    for (const file of data.artifacts) {
-      const button = add(
-        report,
-        'button',
-        file.label + (file.available ? ' を開く' : '（消失・形式または権限を確認）'),
-      );
-      button.disabled = !file.available;
-      button.onclick = async () => {
-        try {
-          const result = await api.desk('artifact', { runId: target.runId, artifactId: file.id });
-          if (seq !== sequence || result.opened) return;
-          const block = details(file.label, result.text, !/\.md$/i.test(file.label));
-          if (result.image) add(block, 'img', '').src = result.image;
-          block.open = true;
-          block.scrollIntoView();
-        } catch (e) {
-          if (seq === sequence) feedback(e.message + ' 「更新」で再確認できます。');
-        }
-      };
-    }
+    renderFiles(data);
     add(report, 'h2', '担当ごとの成果と検証');
     for (const t of data.tasks) {
       const block = details(

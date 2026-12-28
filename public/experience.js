@@ -1,3 +1,4 @@
+import { runArtifacts } from './artifacts.js';
 import { markdown } from './markdown.js';
 import { progress, isFindings, questionText, revisionReport } from '../lib/progress.mjs';
 import { resultEntries } from './workflow.js';
@@ -604,6 +605,14 @@ export function createExperience(api) {
       final.append(
         node('h3', run?.status === 'completed' ? '指揮官の最終結果' : '最終結果はまだありません'),
       );
+      const reports = [...resultEntries(run).map((t) => t.result), run?.agents?.commander?.result];
+      if (
+        run &&
+        reports.some(
+          (report) => report?.artifacts?.length || /閲覧先|成果物|解説ページ/.test(report?.content),
+        )
+      )
+        final.append(runArtifacts(run, api.mutate));
       if (result) {
         final.append(markdown(result.summary));
         final.append(

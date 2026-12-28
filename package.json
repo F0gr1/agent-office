@@ -23,11 +23,12 @@
   "devDependencies": {
     "@electron/packager": "20.3.0",
     "electron": "45.1.0",
-    "esbuild": "0.28.2",
-    "prettier": "3.6.2"
+    "esbuild": "0.28.2"
   },
   "dependencies": {
+    "@xmldom/xmldom": "0.9.12",
     "marked": "17.0.1",
+    "prettier": "3.6.2",
     "three": "0.186.1"
   }
 }

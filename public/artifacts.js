@@ -206,6 +206,9 @@ function openFile(label, load) {
         if (property === 'hidden') node.hidden = Boolean(value);
         if (property === 'sample') node.classList.toggle('artifact-sample', value);
       }
+      for (const video of videos) {
+        if (!video.paused && video.closest('[hidden]')) video.pause();
+      }
     }
     panel.onchange = update;
     update();

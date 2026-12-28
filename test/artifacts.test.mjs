@@ -291,7 +291,13 @@ function mockDocument(t) {
       children: [],
       classList: { toggle: () => true },
       append(...s) {
+        for (const child of s) if (typeof child === 'object') child.parentElement = this;
         this.children.push(...s);
+      },
+      closest(selector) {
+        assert.equal(selector, '[hidden]');
+        for (let el = this; el; el = el.parentElement) if (el.hidden) return el;
+        return null;
       },
       prepend(s) {
         this.children.unshift(s);
@@ -467,4 +473,115 @@ test('成果の取得中に閉じると、遅れて届いた動画を描画せ�
     false,
   );
   assert.equal(create.mock.callCount(), 0);
+});
+
+test('旧質問の「対象外の成果物」は登録しない', (t) => {
+  const { run, detail } = fixture(t, []);
+  run.kind = 'question';
+  run.agents = { commander: { result: { content: '## 対象外の成果物\n`' + guide + '`' } } };
+  assert.deepEqual(detail().artifacts, []);
+});
+
+test('明示登録があれば旧閲覧先から別の成果を補完しない', (t) => {
+  const { run, detail } = fixture(t, ['exports/example/report.md']);
+  run.kind = 'question';
+  const content = '**図と動画（受付が仕上げる閲覧先）**\n\n`' + guide + '`';
+  run.agents = { commander: { result: { content } } };
+  assert.deepEqual(
+    detail().artifacts.map((a) => a.label),
+    ['report.md'],
+  );
+  run.tasks[0].result.artifacts = ['../outside.md'];
+  assert.deepEqual(detail().artifacts, []);
+});
+
+test('liの終了タグを省略しても兄弟の項目を保持する', (t) => {
+  const { save, open } = fixture(t);
+  save('guide.html', '<ul><li>準備<li>実行</ul>');
+  function findList(node) {
+    return node.tag === 'ul' ? node : node.children?.map(findList).find(Boolean);
+  }
+  const list = findList(open().guide.root);
+  assert.deepEqual(
+    list.children.map((item) => [item.tag, ...item.children]),
+    [
+      ['li', '準備'],
+      ['li', '実行'],
+    ],
+  );
+});
+
+for (const [name, sources] of [
+  ['大文字のSOURCEとSRCを認識する', '<SOURCE SRC="shown.mp4">'],
+  [
+    'template内を除外しvideo直下のsourceを採用する',
+    '<template><source src="draft.mp4"></template><source src="shown.mp4">',
+  ],
+]) {
+  test(name, (t) => {
+    const { save, open } = fixture(t);
+    save('guide.html', `<video>${sources}</video>`);
+    save('draft.mp4', mp4);
+    save('shown.mp4', mp4);
+    assert.deepEqual(open().assets, [{ label: 'shown.mp4', video: mp4.toString('base64') }]);
+  });
+}
+
+const show = `data-show='{"mode":"a"}'`;
+for (const [name, html, shouldPause] of [
+  ['祖先が隠れると停止', `<section ${show}><video src="demo.mp4"></video></section>`, true],
+  ['自身が隠れると停止', `<video ${show} src="demo.mp4"></video>`, true],
+  ['表示中は再生を継続', `<section ${show}>説明</section><video src="demo.mp4"></video>`, false],
+]) {
+  test('動画のdata-show切替で' + name, async (t) => {
+    const { save, open } = fixture(t);
+    save('demo.mp4', mp4);
+    save(
+      'guide.html',
+      `<main><select id="mode"><option value="a">A</option><option value="b">B</option></select>${html}</main>`,
+    );
+    const nodes = mockDocument(t);
+    artifactButtons(
+      [{ id: 'one', label: 'guide.html', available: true }],
+      open,
+    ).children[1].onclick();
+    await setImmediate();
+    try {
+      const video = nodes.find((n) => n.tag === 'video');
+      const select = nodes.find((n) => n.tag === 'select');
+      const panel = nodes.find((n) => n.className === 'artifact-guide');
+      const target =
+        nodes.find((n) => n.tag === 'section') ??
+        nodes.find((n) => n.className === 'artifact-player');
+      select.value = 'a';
+      panel.onchange();
+      assert.equal(target.hidden, false);
+      await video.play();
+      assert.equal(video.paused, false);
+      select.value = 'b';
+      panel.onchange();
+      assert.equal(target.hidden, true);
+      assert.equal(video.paused, shouldPause);
+    } finally {
+      nodes.find((n) => n.tag === 'dialog').close();
+    }
+  });
+}
+
+test('明示登録したMarkdownの一般見出し # Basic Usage を開ける', (t) => {
+  const { save, open } = fixture(t, ['exports/example/guide.md']);
+  save('guide.md', '# Basic Usage');
+  assert.equal(open().text, '# Basic Usage');
+});
+
+test('明示登録したMarkdownでもBasic認証情報は拒否する', (t) => {
+  const { save, open } = fixture(t, ['exports/example/guide.md']);
+  for (const text of [
+    'Authorization: Basic ' + Buffer.from('demo:example').toString('base64'),
+    '# Basic ' + Buffer.from('a:s').toString('base64'),
+    '# Basic Usage\npassword=example',
+  ]) {
+    save('guide.md', text);
+    assert.throws(open, { status: 404 });
+  }
 });

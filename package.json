@@ -26,8 +26,8 @@
     "esbuild": "0.28.2"
   },
   "dependencies": {
-    "@xmldom/xmldom": "0.9.12",
     "marked": "17.0.1",
+    "parse5": "8.1.1",
     "prettier": "3.6.2",
     "three": "0.186.1"
   }

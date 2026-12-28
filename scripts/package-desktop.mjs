@@ -87,7 +87,8 @@ try {
     cpSync(join(root, 'lib', file), join(backend, 'lib', file));
   // The desktop backend parses guides locally. Ship only the parser and its notices.
   for (const file of [
-    '@xmldom/xmldom',
+    'parse5',
+    'entities',
     'prettier/package.json',
     'prettier/LICENSE',
     'prettier/THIRD-PARTY-NOTICES.md',

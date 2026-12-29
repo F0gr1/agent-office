@@ -1,4 +1,4 @@
-const states = {
+export const states = {
   off: 'オフ',
   checking: '確認中',
   online: '接続中',
@@ -24,17 +24,27 @@ function gb(bytes) {
   return Number.isFinite(bytes) ? (bytes / 1024 ** 3).toFixed(1) + ' GB' : '—';
 }
 
-function metrics(load) {
+export function swapSummary(load) {
+  const bytes = load?.swapFreeBytes;
+  const free =
+    Number.isSafeInteger(bytes) && bytes >= 0
+      ? Math.floor(bytes / 1024 ** 2).toLocaleString('ja-JP') + ' MiB'
+      : '未計測';
+  const pages = load?.swapOutPages;
+  const activity = pages === 0 ? 'なし' : pages > 0 ? 'あり' : '未計測';
+  return `スワップ空き ${free} · 書き出し ${activity}`;
+}
+
+export function metrics(load) {
   if (!load) return '負荷は未取得です';
   const cpu = Number.isFinite(load.cpuPercent) ? Math.round(load.cpuPercent) + '%' : '—';
-  const swap = load.swapOutPages == null ? '未計測' : load.swapOutPages > 0 ? 'あり' : 'なし';
   const free = load.availableBytes ?? load.freeBytes;
   const memory =
     Number.isFinite(free) && free < 1024 ** 3 ? Math.floor(free / 1024 ** 2) + ' MiB' : gb(free);
-  return `メモリ空き ${memory} / ${gb(load.totalBytes)}（圧力 ${pressures[load.pressure]}）\nCPU ${cpu} · ディスク空き ${gb(load.diskFreeBytes)}\nスワップ書き出し ${swap}`;
+  return `メモリ空き ${memory} / ${gb(load.totalBytes)}（圧力 ${pressures[load.pressure]}）\nCPU ${cpu} · ディスク空き ${gb(load.diskFreeBytes)}\n${swapSummary(load)}`;
 }
 
-export function mountMachines(mutate) {
+export function mountMachines(mutate, onSnapshot = () => {}) {
   const el = (key) => document.getElementById('machine-' + key);
   const mode = el('mode');
   const target = el('target');
@@ -133,6 +143,7 @@ export function mountMachines(mutate) {
       if (pending !== current) return;
       if (action === 'config') dirty = false;
       render(data);
+      onSnapshot(data);
       if (action === 'config') feedback.textContent = '設定を保存しました。';
       if (action === 'check')
         feedback.textContent =
@@ -140,6 +151,7 @@ export function mountMachines(mutate) {
     } catch (error) {
       if (pending !== current) return;
       if (action === 'status') {
+        onSnapshot(null);
         el('response').textContent = '';
         el('peer-state').textContent = '最新の状態は不明です';
         el('peer-load').textContent = '';

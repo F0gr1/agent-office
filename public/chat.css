@@ -1,0 +1,248 @@
+/* The desktop letter and the main window use the same transcript. */
+#talk,
+#ceo-consultation,
+#consultation-reply,
+#attention-list,
+.handoffs-panel {
+  max-width: 860px;
+  margin-inline: auto;
+}
+.chat-heading,
+.chat-meta,
+.question-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+.chat-heading {
+  justify-content: space-between;
+}
+.chat-heading .eyebrow {
+  margin: 0 0 6px;
+}
+.chat-heading label {
+  min-width: 0;
+  max-width: 100%;
+  gap: 4px;
+}
+.chat-heading select {
+  padding: 8px;
+}
+.chat-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  margin: 10px 0 18px;
+}
+:is(#talk, #report) .chat-turn {
+  box-sizing: border-box;
+  width: fit-content;
+  max-width: min(95%, 76ch);
+  margin: 0;
+  padding: 13px 16px;
+  color: var(--ink, #332a21);
+  background: var(--panel, #fffefa);
+  border: 1px solid var(--line, #e3d6c0);
+  border-radius: 4px 16px 16px;
+  overflow-wrap: anywhere;
+}
+:is(#talk, #report) .chat-turn.own-turn {
+  align-self: flex-end;
+  background: color-mix(in srgb, var(--green, #216345) 11%, var(--panel, #fffefa));
+  border-color: color-mix(in srgb, var(--green, #216345) 34%, var(--line, #e3d6c0));
+  border-radius: 16px 4px 16px 16px;
+}
+.chat-meta {
+  font-size: 12px;
+  color: var(--muted, #665c52);
+  line-height: 1.45;
+  gap: 5px 10px;
+  margin-bottom: 7px;
+}
+.chat-author {
+  font-weight: 750;
+  font-size: 13px;
+  color: var(--green, #22614e);
+}
+.chat-meta time {
+  font-variant-numeric: tabular-nums;
+  margin-left: auto;
+}
+.chat-turn .office-md,
+#report .chat-turn .office-md {
+  line-height: 1.8;
+  font-size: 15px;
+}
+#report .chat-turn .office-md strong {
+  font-size: inherit;
+  color: inherit;
+}
+:is(#report, #talk) .chat-more {
+  background: none;
+  padding: 0;
+  margin: 0;
+  color: var(--muted, #61584e);
+  border: 0;
+}
+.chat-more > summary,
+.question-context > summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.7;
+  padding: 10px 2px;
+}
+:is(#report, #talk) .chat-more .chat-turn {
+  margin: 8px 0;
+  max-width: 100%;
+  border-radius: 8px;
+}
+:is(#talk, #report) .chat-question,
+#ceo-consultation .question-actions button:first-child {
+  align-self: flex-start;
+  background: var(--key, #22614e);
+  color: var(--key-ink, white);
+  border: 0;
+  padding: 11px 15px;
+  border-radius: 8px;
+  cursor: pointer;
+  font: 650 14px/1.5 system-ui;
+  margin: 0;
+}
+#ceo-consultation .question-actions button + button {
+  margin: 0;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--ink);
+}
+#ceo-consultation .question-body .office-md {
+  font-weight: 650;
+  line-height: 1.6;
+  font-size: 19px;
+  margin: 16px 0;
+}
+#ceo-consultation .office-md {
+  font-size: 15px;
+}
+.answer-example,
+#followup-review .review-text {
+  background: color-mix(in srgb, var(--green, #22614e) 8%, var(--panel, #fffefa));
+  padding: 10px 14px;
+  border-radius: 9px;
+  margin: 12px 0;
+}
+.answer-example > strong {
+  display: block;
+  color: var(--green, #22614e);
+  font-size: 13px;
+  margin-bottom: 4px;
+}
+.question-context {
+  margin-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.question-context .decision-panel,
+#report details > .decision-panel {
+  border: 0;
+  margin: 0;
+  padding: 0 10px;
+}
+#consultation-reply .followup-form {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  margin: 12px 0;
+  padding: 18px;
+}
+#consultation-reply .followup-form :is(textarea, .followup-source) {
+  font-size: 14px;
+}
+#consultation-reply .followup-form > h3 {
+  font-size: 18px;
+}
+#consultation-reply .followup-form > .followup-note {
+  font-size: 13px;
+}
+#consultation-reply .followup-form > p:empty {
+  display: none;
+}
+#ceo-consultation .followup-note {
+  font-size: 13px;
+}
+#handoffs {
+  margin: 22px 0;
+}
+#handoffs .handoff {
+  padding: 16px;
+  gap: 18px;
+  margin: 12px 0;
+}
+#handoffs .handoff:hover {
+  border-color: var(--green);
+}
+#handoffs .handoff small {
+  line-height: 1.65;
+  margin-top: 6px;
+  font-size: 14px;
+}
+#handoffs .handoff::after {
+  content: '↗';
+  color: var(--green);
+  margin-left: auto;
+}
+@media (max-width: 600px) {
+  #handoffs .handoff {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  #handoffs .handoff::after {
+    display: none;
+  }
+  .chat-heading label {
+    width: 100%;
+  }
+  :is(#talk, #report) .chat-turn {
+    max-width: 96%;
+    padding: 11px 13px;
+  }
+}
+#ceo-consultation .question-actions .followup-button {
+  width: auto;
+  min-height: 44px;
+  padding: 11px 15px;
+  font: 650 14px/1.5 system-ui;
+  border-radius: 8px;
+}
+#ceo-consultation > h1 {
+  margin: 0 0 10px;
+  font-size: 23px;
+}
+#ceo-consultation > .run-meta {
+  margin: 8px 0;
+  font-size: 14px;
+}
+#ceo-consultation > .eyebrow {
+  margin: 0 0 8px;
+}
+#ceo-consultation > strong {
+  font-size: 13px;
+  color: var(--green);
+}
+#consultation-reply #followup-source {
+  font-size: 16px;
+  max-height: none;
+}
+#talk .chat-thread {
+  margin-bottom: 0;
+}
+#talk .chat-turn:focus {
+  outline: 2px solid var(--green);
+  outline-offset: 2px;
+}
+@media (max-width: 560px) {
+  #ceo-consultation .question-actions .followup-button {
+    width: 100%;
+  }
+}

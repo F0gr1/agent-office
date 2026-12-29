@@ -80,13 +80,21 @@ test('consultation alerts survive polling gaps, reloads, and memory display chan
   const storage = new Map();
   const opened = [];
   function render() {
-    let update;
+    let update, changeAppearance;
     const elements = {};
     const element = () => ({
       hidden: true,
       style: { setProperty() {} },
       classList: { toggle() {}, contains() {}, remove() {} },
-      append() {},
+      append(...children) {
+        this.children = [...(this.children || []), ...children];
+      },
+      prepend(child) {
+        this.children.unshift(child);
+      },
+      replaceChildren(...children) {
+        this.children = children;
+      },
       querySelector: element,
       querySelectorAll: () => [],
       setAttribute() {},
@@ -99,11 +107,15 @@ test('consultation alerts survive polling gaps, reloads, and memory display chan
             update = fn;
           },
           onMove() {},
+          onAppearance(fn) {
+            changeAppearance = fn;
+          },
           open: (...args) => opened.push(args),
           review: (...args) => opened.push(args),
         },
       },
       document: {
+        documentElement: { dataset: {} },
         addEventListener() {},
         createElement: element,
         querySelector: element,
@@ -119,6 +131,7 @@ test('consultation alerts survive polling gaps, reloads, and memory display chan
     });
     return {
       elements,
+      changeAppearance,
       show(runs, waiting, visible, display = {}) {
         const snapshot = companionSnapshot({ runs, roles });
         assert.equal(snapshot.counts.waiting, waiting);
@@ -131,6 +144,11 @@ test('consultation alerts survive polling gaps, reloads, and memory display chan
   view.show([issue], 1, true);
   const counts = view.elements.counts;
   const countText = counts.textContent;
+  view.changeAppearance('engineer');
+  assert.match(counts.children[0].textContent, /作業状況/);
+  assert.equal(view.elements['review-card'].hidden, false);
+  view.changeAppearance('office');
+  assert.equal(counts.textContent, countText);
   for (const mode of ['counts', 'work']) {
     const { counts: pending } = companionSnapshot({
       runs: [issue],
@@ -148,7 +166,10 @@ test('consultation alerts survive polling gaps, reloads, and memory display chan
     assert.equal(counts.title, '履歴と質問を開く');
   }
   view.elements.read.onclick();
+  view.changeAppearance('engineer');
   view.show([issue], 1, false);
+  assert.equal(view.elements['review-card'].hidden, true);
+  view.changeAppearance('office');
   const child = { id: 'B', continueFromRunId: 'A', status: 'running' };
   view.show([child, issue], 0, false);
   child.status = 'cancelled';
@@ -165,6 +186,10 @@ test('consultation alerts survive polling gaps, reloads, and memory display chan
     mode: 'counts',
     counts: { active: 0, waiting: 0, results: 0, proposals: 2 },
   });
+  view.changeAppearance('engineer');
+  assert.equal(view.elements.counts.children[0].textContent, 'AGENT OFFICE  /  件数のみ');
+  assert.equal(view.elements.counts.children.length, 2);
+  view.changeAppearance('office');
   assert.equal(view.elements.ideas.hidden, false);
   assert.equal(view.elements.ideas.textContent, 'モカの提案　2件');
   view.elements.ideas.onclick();
@@ -173,7 +198,7 @@ test('consultation alerts survive polling gaps, reloads, and memory display chan
   assert.equal(view.elements.ideas.hidden, true);
 });
 
-test('sandbox bridge sends only permitted commands and removes listeners', () => {
+test('sandbox bridge sends only permitted commands and removes listeners', async () => {
   const ipcRenderer = new EventEmitter();
   const sent = [];
   ipcRenderer.send = (...args) => sent.push(args);
@@ -192,11 +217,31 @@ test('sandbox bridge sends only permitted commands and removes listeners', () =>
     'capture',
     'drop',
     'hide',
+    'onAppearance',
     'onMove',
     'onState',
     'open',
     'review',
+    'setAppearance',
   ]);
+  let initial;
+  const received = [];
+  ipcRenderer.invoke = (key, value) => {
+    if (key === 'appearance:read')
+      return new Promise((resolve) => {
+        initial = resolve;
+      });
+    assert.equal(key, 'appearance:set');
+    assert.equal(value, 'engineer');
+    ipcRenderer.emit('appearance:changed', {}, value);
+  };
+  const stop = pets.onAppearance((v) => received.push(v));
+  await pets.setAppearance('engineer');
+  initial('office');
+  await new Promise((resolve) => setImmediate(resolve));
+  stop();
+  ipcRenderer.emit('appearance:changed', {}, 'office');
+  assert.deepEqual(received, ['engineer']);
   const values = [];
   const off = pets.onState((data) => values.push(data));
   ipcRenderer.emit('pets:state', {}, 1);
@@ -314,6 +359,11 @@ test('overlay checks sender, restores pass-through, and persists display prefere
   let menuRefreshes = 0;
   const start = () =>
     createCompanions({
+      registerAppearance(contents, allowed) {
+        assert.equal(contents, win.webContents);
+        assert.equal(allowed(contents.mainFrame.url), true);
+        assert.equal(allowed('file:///elsewhere.html'), false);
+      },
       origin: 'http://127.0.0.1:4317',
       office: { isDestroyed: () => true },
       open: (...args) => opened.push(args),

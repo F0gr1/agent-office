@@ -40,6 +40,16 @@ const origin = `http://127.0.0.1:${port}`;
 const token = randomBytes(32).toString('hex');
 const workspaceRoot = process.env.OFFICE_WORKSPACE_DIR || join(here, 'workspace');
 const dataDir = process.env.OFFICE_DATA_DIR || join(here, '.data');
+// Optional per-installation link. Never bundle a user's private Sites URL.
+function savedFlowSite() {
+  try {
+    const site = readFileSync(join(dataDir, 'flow-site.txt'), 'utf8').trim();
+    if (/^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)*\.chatgpt\.site\/?$/i.test(site)) return site;
+  } catch {
+    // Missing or unreadable bookmark: the local diagram still works.
+  }
+}
+const flowSite = savedFlowSite();
 const slackTokens = takeSlackTokens();
 const notion = notionClient(takeNotionToken());
 function projects() {
@@ -133,7 +143,7 @@ function setSecurityHeaders(res) {
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader(
     'Content-Security-Policy',
-    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
   );
 }
 
@@ -485,6 +495,9 @@ const server = http.createServer(async (req, res) => {
           }
           return json(res, 200, snapshot);
         }
+        const { running, enabled } = expedition.state();
+        state.expeditionStatus = { running, enabled };
+        state.flowSite = flowSite;
         const id = url.searchParams.get('run');
         if (
           id &&
@@ -539,7 +552,16 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, slack.receiver.reviews());
     }
     if (url.pathname === '/api/desk/list') {
-      if (body?.history === true) return json(res, 200, await deskRecords(office, body));
+      if (body?.history === true)
+        return json(
+          res,
+          200,
+          await deskRecords(
+            office,
+            body,
+            body.projectView === true ? projects().projects : undefined,
+          ),
+        );
       await suggestions.ready;
       const list = body?.ideasOnly ? { proposals: [] } : deskList(office, expedition);
       list.proposals = [...suggestions.list(), ...list.proposals].sort(
@@ -557,10 +579,18 @@ const server = http.createServer(async (req, res) => {
       }
       return json(res, 200, deferProposal(office, expedition, body.target));
     }
-    if (['/api/desk/detail', '/api/desk/artifact'].includes(url.pathname)) {
+    if (
+      ['/api/desk/detail', '/api/desk/artifact', '/api/attachments/preview'].includes(url.pathname)
+    ) {
       const live = office.runs.find((r) => r.id === body.runId);
       const run = live || (/^[a-f0-9-]{36}$/i.test(body.runId) && persistedRun(office, body.runId));
       if (!run) return json(res, 404, { error: '対象の履歴が見つかりません。' });
+      if (url.pathname === '/api/attachments/preview') {
+        const attachment = run.attachments?.find((item) => item.id === body.attachmentId);
+        if (!attachment || (!live && attachment.kind !== 'image'))
+          return json(res, 404, { error: 'この依頼の添付が見つかりません' });
+        return json(res, 200, attachmentPreview(office.dataDir, attachment));
+      }
       return json(
         res,
         200,
@@ -649,12 +679,6 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/runs') {
       if (body?.action === 'investigate') throw new InputError('提案からの調査は読み取り専用です');
       return startRun(body, res);
-    }
-    if (url.pathname === '/api/attachments/preview') {
-      const run = office.runs.find((item) => item.id === body.runId);
-      const attachment = run?.attachments?.find((item) => item.id === body.attachmentId);
-      if (!attachment) return json(res, 404, { error: 'この依頼の添付が見つかりません' });
-      return json(res, 200, attachmentPreview(office.dataDir, attachment));
     }
     const acceptance = url.pathname.match(/^\/api\/runs\/([a-f0-9-]+)\/accept$/);
     if (acceptance) return json(res, 200, { acceptance: office.accept(acceptance[1]) });

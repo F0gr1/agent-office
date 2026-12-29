@@ -67,10 +67,17 @@
     }
     return block;
   }
+  function expandReply() {
+    $('compose').hidden = $('confirm').hidden = false;
+    $('reply').hidden = true;
+    if (current?.consultation) report.scrollTop = 0;
+    draft.focus();
+  }
+  $('reply').onclick = expandReply;
   function editDraft() {
     review = null;
     $('confirmation').hidden = $('change').hidden = $('deliver').hidden = true;
-    $('confirmation').textContent = '';
+    $('confirmation').replaceChildren();
     draft.hidden = false;
     $('confirm').hidden = $('compose').hidden;
     action.disabled = destination.disabled = false;
@@ -83,12 +90,13 @@
       !!localStorage.getItem(pendingKey);
   }
   function clearDetail() {
+    document.querySelectorAll?.('.artifact-view[open]').forEach((view) => view.close());
     current = key = null;
     draft.value = '';
     action.replaceChildren();
     destination.hidden = true;
     report.replaceChildren();
-    $('compose').hidden = true;
+    $('compose').hidden = $('reply').hidden = true;
     editDraft();
     $('confirm').hidden = true;
     feedback('');
@@ -143,70 +151,66 @@
     $('compose').hidden = false;
     chooseAction();
   }
+  function renderFiles(data) {
+    if (!data.artifacts?.length) return;
+    const load = (artifactId) => api.desk('artifact', { runId: data.target.runId, artifactId });
+    report.append(window.OfficeMarkdown.artifactButtons(data.artifacts, load));
+    const preview = data.artifacts.find((file) => file.id === 'preview');
+    if (preview)
+      add(report, 'button', preview.label + ' を開く').onclick = async () => {
+        const seq = sequence;
+        try {
+          await load(preview.id);
+        } catch (e) {
+          if (seq === sequence) feedback(e.message + ' 「更新」で再確認できます。');
+        }
+      };
+  }
   function renderRecords(data) {
-    const question = data.kind === 'question';
-    add(report, 'h2', data.label + ' · ' + (question ? '質問' : '依頼') + 'の履歴').className =
+    add(report, 'h2', data.label + ' · ' + (data.progress || 'チャット')).className =
       'record-heading';
-    add(report, 'small', time(data.createdAt) + ' · ' + data.target.runId.slice(0, 8));
-    const section = add(report, 'div', '');
-    section.className = 'record';
-    const entry = (label, body) => {
-      if (!body) return;
-      add(section, 'strong', label).className = 'record-label';
-      rich(section, body);
-    };
-    entry(question ? '最初の質問' : '最初の指示', data.original);
-    data.additions.forEach((v, i) =>
-      entry((question ? '追加の質問・回答 ' : '追加指示・回答 ') + (i + 1), v),
+    renderFiles(data);
+    const reception = data.progress === '受付への確認依頼';
+    const { chatThread, deskMessages } = window.OfficeMarkdown;
+    report.append(
+      chatThread(deskMessages(data), {
+        finalContent:
+          data.final ||
+          (data.status === 'completed' && data.kind === 'question'
+            ? data.tasks.findLast((t) => t.role === 'commander')?.content
+            : null),
+        openQuestion:
+          data.consultation?.explicit && !data.target.answered
+            ? () => open('history', data.target.runId)
+            : null,
+        openLabel: reception ? '受付への確認内容を見る' : '質問の確認画面を開く',
+      }),
     );
-    if (data.recordedQuestion && !data.tasks.some((t) => t.question === data.recordedQuestion))
-      entry('社員からの確認', data.recordedQuestion);
     if (data.parent)
       add(report, 'button', '継続元のやり取りを見る').onclick = () => open('records', data.parent);
     if (data.reference)
       add(report, 'button', '参照した依頼を見る').onclick = () => open('records', data.reference);
-    if (!data.tasks.length && !data.final) add(report, 'p', '担当の記録はまだありません。');
-    if (data.final && !data.tasks.some((t) => t.content === data.final))
-      details('最終回答', data.final).open = true;
-    if (!data.final && !data.tasks.some((t) => t.content || t.summary) && data.consultation?.detail)
-      details('相談の詳細', data.consultation.detail).open = true;
-    for (const [i, t] of data.tasks.entries()) {
-      const card = add(report, 'article', '');
-      add(card, 'strong', i + 1 + ' · ' + t.name + '　' + time(t.startedAt));
-      if (t.instruction) {
-        const assignment = add(card, 'details', '');
-        add(assignment, 'summary', t.name + 'への指示');
-        rich(assignment, t.instruction);
-        assignment.open = t.instruction.length < 280;
-      }
-      if (t.question) {
-        add(card, 'strong', '確認したいこと').className = 'record-label';
-        rich(card, t.question);
-      }
-      if (t.content || t.summary) {
-        add(card, 'strong', question ? '回答' : '担当報告').className = 'record-label';
-        rich(card, t.content || t.summary);
-      }
-      if (t.notes?.length) {
-        add(card, 'strong', '要約・指摘').className = 'record-label';
-        rich(card, t.notes.join('\n\n'));
-      }
-    }
-    if (
-      data.recordedError &&
-      !data.tasks.some(
-        (t) =>
-          t.content === data.recordedError ||
-          t.summary === data.recordedError ||
-          t.notes?.includes(data.recordedError),
-      )
-    )
-      details('実行エラー', data.recordedError).open = true;
+    if (!data.tasks.length && !data.final && !data.recordedQuestion && !data.recordedError)
+      add(report, 'p', '担当の記録はまだありません。');
+    add(report, 'small', time(data.createdAt) + ' · ' + data.target.runId.slice(0, 8)).className =
+      'record-stamp';
   }
   function renderRun(data) {
     current = data;
     const { target, consultation: q } = data;
     add(report, 'h2', data.label + ' · ' + (data.progress || states[data.status] || data.status));
+    const showContext =
+      !target.answered &&
+      data.decisionContext &&
+      window.OfficeMarkdown?.decisionPanel &&
+      ['needs_attention', 'failed', 'completed'].includes(data.status);
+    const panel = (shown = []) =>
+      window.OfficeMarkdown.decisionPanel(data.decisionContext, {
+        addition: data.additions.at(-1),
+        shown,
+        rationale: q?.rationale,
+        completed: data.status === 'completed',
+      });
     const snippet = (s) => (s.length > 95 ? s.slice(0, 95) + '…' : s);
     if (data.revision) {
       const box = add(report, 'article', '');
@@ -221,13 +225,17 @@
             draft.value = '前回の未解決の指摘を元の依頼範囲で修正し、再検証してください。';
             draft.oninput();
           }
-          draft.focus();
+          expandReply();
         };
     } else if (q) {
       const box = add(report, 'article', '');
       const reception = data.progress === '受付への確認依頼';
       const explicit = q.explicit !== false;
-      if (!explicit || reception) box.className = 'report-only';
+      const personal = explicit && data.progress === 'あなたへの質問' && !target.answered;
+      if (personal) {
+        box.className = 'needs-reply';
+        add(box, 'span', '要回答').className = 'reply-flag';
+      } else if (!explicit || reception) box.className = 'report-only';
       add(
         box,
         'strong',
@@ -239,21 +247,19 @@
               ? 'あなたへ · 回答してほしいこと'
               : 'の状況報告 · 質問なし'),
       );
-      if (q.question && window.OfficeMarkdown) {
+      const promptText = q.question;
+      if (promptText && window.OfficeMarkdown) {
         const prompt = add(box, 'div', '');
         prompt.className = 'question-body';
-        rich(prompt, q.question);
-      } else add(box, 'h3', q.question || '担当が処理を続けられませんでした。');
-      if (q.rationale && q.rationale !== q.question) {
+        rich(prompt, promptText);
+      } else add(box, 'h3', promptText || '担当が処理を続けられませんでした。');
+      const reason = q.rationale || data.decisionContext?.reason;
+      if (reason && reason !== promptText && reason !== q.recommendation && reason.length <= 200) {
         add(box, 'strong', explicit ? '確認が必要な理由' : '停止した理由');
-        rich(box, q.rationale);
+        rich(box, reason);
       }
       if (reception)
-        add(
-          box,
-          'p',
-          '受付のCodexが確認する項目です。確認結果を伝える場合は下の欄に入力できます。',
-        );
+        add(box, 'p', '受付のCodexが確認する項目です。すでに結果をご存じの場合は補足できます。');
       else if (!explicit)
         add(
           box,
@@ -261,8 +267,14 @@
           '具体的な質問は届いていません。再開する場合は、追加情報や変更した条件を教えてください。',
         );
       if (q.recommendation) {
-        add(box, 'strong', explicit && !reception ? '回答例（編集できます）' : '次の手順の提案');
-        rich(box, q.recommendation);
+        const example = add(box, 'div', '');
+        example.className = 'answer-example';
+        add(
+          example,
+          'strong',
+          explicit && !reception ? '回答例（編集できます）' : '次の手順の提案',
+        );
+        rich(example, q.recommendation);
       }
       if (!data.blocked) {
         const answer = (suggestion) => {
@@ -272,7 +284,7 @@
             draft.value = suggestion;
             draft.oninput();
           }
-          draft.focus();
+          expandReply();
         };
         if (q.recommendation && explicit && !reception)
           add(box, 'button', 'おすすめを回答欄に入れる').onclick = () => answer(q.recommendation);
@@ -282,7 +294,20 @@
           reception ? '確認結果を書く' : explicit ? '自分の言葉で答える' : '追加情報を書く',
         ).onclick = () => answer();
       }
-      if (q.detail) details('相談の詳細', q.detail);
+      if (showContext) {
+        const context = panel([
+          promptText,
+          ...(promptText || '').split('\n'),
+          q.recommendation,
+          reason?.length <= 200 ? reason : '',
+        ]);
+        if (context.childElementCount) {
+          const more = details('元の依頼・判断の根拠');
+          more.append(context);
+        }
+      } else if (reason?.length > 200) details('判断の理由', reason);
+      if (q.detail && ![promptText, reason, q.recommendation].includes(q.detail))
+        details('相談の詳細', q.detail);
     } else if (data.findings) {
       const box = add(report, 'article', '');
       box.className = 'report-only';
@@ -294,29 +319,44 @@
       add(box, 'strong', '停止した理由 · 質問は届いていません');
       rich(box, data.stopReason);
     }
+    if (showContext && !q) {
+      const context = panel([
+        data.revision?.summary,
+        ...(data.revision?.issues || data.findings || []),
+        data.stopReason,
+        data.final,
+      ]);
+      if (context.childElementCount) report.append(context);
+    }
     if (data.work?.length) add(report, 'p', data.work.join('、'));
-    if (data.original)
+    if (!showContext && data.original)
       add(
         report,
         'p',
         (data.kind === 'question' ? '元の質問　' : '元の指示　') + snippet(data.original),
       );
-    add(report, 'button', '質問・指示の履歴を見る').onclick = () => open('records', target.runId);
-    if (data.additions.length) add(report, 'p', '最新の追加　' + snippet(data.additions.at(-1)));
-    add(report, 'small', time(data.updatedAt || data.createdAt) + '　実行 ' + target.runId);
+    add(report, 'button', 'この依頼のチャットを見る').onclick = () => open('records', target.runId);
+    if (!showContext && data.additions.length)
+      add(report, 'p', '最新の追加　' + snippet(data.additions.at(-1)));
+    add(
+      report,
+      'small',
+      time(data.updatedAt || data.createdAt) + '　実行 ' + target.runId,
+    ).className = 'record-stamp';
     if (target.answered)
       add(report, 'p', 'この相談には回答済みです。続きは新しい実行を選んでください。');
-    details(
-      '元の依頼と追加のやりとり',
-      [
-        data.original,
-        ...data.additions.map((v, i) => '追加 ' + (i + 1) + '　' + v),
-        data.parent && '継続元 ' + data.parent,
-        data.reference && '参照元 ' + data.reference,
-      ]
-        .filter(Boolean)
-        .join('\n\n'),
-    );
+    if (!showContext || data.additions.length > 1)
+      details(
+        '元の依頼と追加のやりとり',
+        [
+          data.original,
+          ...data.additions.map((v, i) => '追加 ' + (i + 1) + '　' + v),
+          data.parent && '継続元 ' + data.parent,
+          data.reference && '参照元 ' + data.reference,
+        ]
+          .filter(Boolean)
+          .join('\n\n'),
+      );
     if (data.parent)
       add(report, 'button', '継続元を見る').onclick = () => open('history', data.parent);
     if (data.reference)
@@ -327,38 +367,20 @@
         data.consultation?.detail || data.tasks.at(-1)?.content || data.tasks.at(-1)?.summary,
       );
     else if (data.final) details('最終回答', data.final).open = true;
-    else
+    else if (!q)
       add(
         report,
         'p',
         data.tasks.length ? '途中の成果を表示しています。' : 'まだ成果はありません。',
       );
-    const seq = sequence;
-    for (const file of data.artifacts) {
-      const button = add(
-        report,
-        'button',
-        file.label + (file.available ? ' を開く' : '（消失・形式または権限を確認）'),
-      );
-      button.disabled = !file.available;
-      button.onclick = async () => {
-        try {
-          const result = await api.desk('artifact', { runId: target.runId, artifactId: file.id });
-          if (seq !== sequence || result.opened) return;
-          const block = details(file.label, result.text, !/\.md$/i.test(file.label));
-          if (result.image) add(block, 'img', '').src = result.image;
-          block.open = true;
-          block.scrollIntoView();
-        } catch (e) {
-          if (seq === sequence) feedback(e.message + ' 「更新」で再確認できます。');
-        }
-      };
-    }
-    add(report, 'h2', '担当ごとの成果と検証');
+    renderFiles(data);
+    if (data.tasks.length) add(report, 'h2', '担当ごとの成果と検証');
     for (const t of data.tasks) {
       const block = details(
         t.name + ' · ' + (t.attempt || 1) + '回目 · ' + (states[t.status] || t.status),
-        [time(t.startedAt), t.summary, t.content, ...t.checks].filter(Boolean).join('\n\n'),
+        [...new Set([time(t.startedAt), t.summary, t.content, ...t.checks])]
+          .filter((v) => v && v !== data.final)
+          .join('\n\n'),
       );
       for (const v of t.verification)
         add(
@@ -416,6 +438,26 @@
               ? ['ask']
               : ['ask', 'revise'],
     );
+    if (
+      !target.answered &&
+      (q ||
+        data.revision ||
+        data.findings ||
+        data.status === 'failed' ||
+        data.status === 'needs_attention') &&
+      !draft.value
+    ) {
+      $('compose').hidden = $('confirm').hidden = true;
+      $('reply').hidden = !!data.blocked;
+      $('reply').textContent =
+        data.progress === '受付への確認依頼'
+          ? '確認結果を伝える（任意）'
+          : q?.explicit
+            ? '回答を書く'
+            : data.kind === 'question'
+              ? '追加で質問する（任意）'
+              : '追加で依頼・質問する（任意）';
+    }
   }
   async function renderProposal(p, seq) {
     const target = { id: p.id, revision: p.revision };
@@ -573,7 +615,7 @@
         const groups = [
           ['すべて', () => true],
           ['進行中', (r) => rank(r) === 0],
-          ['あなたへ', (r) => r.waiting && r.progress === 'あなたへの質問'],
+          ['要回答', (r) => rank(r) === -1],
           ['受付へ', (r) => r.waiting && r.progress === '受付への確認依頼'],
           [
             '停止・相談',
@@ -589,6 +631,7 @@
           const group = rows.filter(match);
           const button = add(filters, 'button', label + ' ' + group.length);
           button.disabled = !group.length;
+          if (label === '要回答' && group.length) button.className = 'needs-reply';
           button.setAttribute('aria-pressed', String(label === 'すべて'));
           button.onclick = () => {
             for (const b of filters.children) b.setAttribute('aria-pressed', String(b === button));
@@ -603,7 +646,8 @@
           for (const r of rows)
             picker.add(
               new Option(
-                (r.progress || states[r.status]) +
+                (rank(r) === -1 ? '【要回答】' : '') +
+                  (r.progress || states[r.status]) +
                   (['レビュー指摘あり', '自動修正が停止', '指摘・未確認点'].includes(r.progress)
                     ? '（返信不要）'
                     : '') +
@@ -654,23 +698,42 @@
   action.onchange = destination.onchange = chooseAction;
   picker.onchange = select;
   $('confirm').onclick = () => {
-    if (!current || $('confirm').disabled || sending) return;
+    if (!current || $('confirm').hidden || $('confirm').disabled || sending) return;
     review = payload();
-    $('confirmation').textContent = [
-      current.label || destination.selectedOptions[0]?.textContent || '個別案件',
-      action.value === 'investigate'
-        ? '履歴の集計と日時を添付（原文は送信しません）'
-        : current.target.runId || current.target.id,
+    const preview = $('confirmation');
+    preview.replaceChildren();
+    add(preview, 'h2', '送信前の確認');
+    add(
+      preview,
+      'strong',
+      (review.action === 'start' ? destination.selectedOptions[0]?.textContent : current.label) ||
+        '個別案件',
+    );
+    add(
+      preview,
+      'p',
       actionLabel(action.value) +
         (review.readOnly && action.value !== 'investigate' ? ' · 読み取り専用' : ''),
-      ...(action.value === 'investigate' ? ['根拠　' + current.reason] : []),
-      ...(current.consultation?.explicit ? ['質問　' + current.consultation.question] : []),
-      '元の内容　' + current.original,
-      '送信内容　' + review.instruction,
-      ...(review.action === 'answer'
-        ? ['送信すると元の依頼を引き継いだ新しい実行が始まります。']
-        : []),
-    ].join('\n');
+    );
+    if (current.consultation?.explicit)
+      add(preview, 'p', '質問　' + current.consultation.question).className = 'review-question';
+    add(
+      preview,
+      'h3',
+      review.action === 'answer' && current.consultation?.explicit ? 'あなたの回答' : '送信内容',
+    );
+    add(preview, 'p', review.instruction).className = 'review-text';
+    if (review.action === 'answer')
+      add(preview, 'p', '送信すると元の依頼を引き継いだ新しい実行が始まります。');
+    if (review.action === 'investigate') {
+      add(preview, 'p', '履歴の集計と日時を添付（原文は送信しません）');
+      add(preview, 'p', '根拠　' + current.reason);
+    }
+    const origin = add(preview, 'details', '');
+    add(origin, 'summary', '元の依頼と対象を確認');
+    add(origin, 'small', current.target.runId || current.target.id);
+    if (current.original) add(origin, 'p', current.original);
+    preview.scrollTop = 0;
     action.disabled = destination.disabled = draft.hidden = $('confirm').hidden = true;
     $('confirmation').hidden = $('change').hidden = $('deliver').hidden = false;
     $('confirmation').focus();
@@ -731,9 +794,27 @@
   $('keywords').onkeydown = (e) => {
     if (e.key === 'Enter' && !e.isComposing) open('records');
   };
+  $('track').onclick = () => {
+    if (received) open('history', received);
+  };
+  $('show-flow').onclick = async () => {
+    try {
+      await api.showFlow();
+    } catch {
+      if (tab === 'new')
+        statusMessage('稼働状況を開けません。Office の接続を確認してください。', true);
+      else feedback('稼働状況を開けません。Office の接続を確認してください。');
+    }
+  };
   $('dismiss').onclick = () => window.close();
   $('refresh').onclick = () => open(tab, picker.value);
-  for (const name of ['new', 'history', 'records', 'ideas']) $(name).onclick = () => open(name);
+  for (const name of ['new', 'history', 'records', 'ideas']) {
+    $(name).onclick = () => {
+      const sameRun =
+        (tab === 'records' && name === 'history') || (tab === 'history' && name === 'records');
+      return open(name, sameRun ? picker.value : null);
+    };
+  }
   api.onSelect(({ target, id }) =>
     target === 'list'
       ? open('history', null, id)

@@ -58,7 +58,7 @@ export function mountHandoffs(host, { role, avatars, selectTask }) {
   document.addEventListener('visibilitychange', reset);
   window.addEventListener('hashchange', reset);
   return (run, online) => {
-    if (document.hidden || document.body.dataset.page !== 'office') {
+    if (document.hidden || document.body.dataset.page !== 'handoffs') {
       reset();
       return;
     }
@@ -112,7 +112,12 @@ export function mountHandoffs(host, { role, avatars, selectTask }) {
       button.addEventListener('click', () => selectTask(item.taskId));
       list.append(button);
     }
-    if (!items.length) list.append('受け渡しの記録はまだありません。');
+    if (!items.length)
+      list.append(
+        run
+          ? 'この依頼には受け渡しの記録がありません。'
+          : '依頼を選ぶと、担当者同士の受け渡しが表示されます。',
+      );
     host.replaceChildren(list);
     if (focusedId)
       [...host.children]

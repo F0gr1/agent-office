@@ -1,0 +1,156 @@
+/* The letter window has no dependency on the Office navigation or network. */
+:scope {
+  color-scheme: dark;
+  --paper: #0f1221;
+  --panel: #191e33;
+  --ink: #e9f4ff;
+  --muted: #b0c5d8;
+  --line: #3a4766;
+  --green: #65f2bc;
+  --key: var(--green);
+  --key-ink: #071d19;
+  --amber: #ffb168;
+}
+body {
+  background:
+    linear-gradient(#81b3d20b 1px, transparent 1px),
+    linear-gradient(90deg, #81b3d20b 1px, transparent 1px), var(--paper);
+  background-size: 24px 24px;
+  color: var(--ink);
+}
+nav {
+  background: #13182c;
+  border-bottom: 1px solid var(--line);
+  gap: 4px;
+  padding: 10px 14px;
+}
+nav button {
+  font-size: 12px;
+  border-color: transparent;
+  padding: 9px 8px;
+}
+header {
+  padding: 10px 0;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--line);
+}
+header .engineer-only {
+  color: var(--green);
+}
+header .commander {
+  color: var(--muted);
+  font-size: 11px;
+  letter-spacing: 0;
+}
+
+form {
+  padding: 12px 20px 16px;
+  gap: 11px;
+}
+form label {
+  font-size: 13px;
+  letter-spacing: 0.02em;
+}
+select,
+textarea,
+button,
+#lookup input,
+#body-preview,
+#confirmation,
+#choices label,
+#report :is(article, details),
+#report article.report-only {
+  background: var(--panel);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+}
+select,
+textarea,
+#lookup input {
+  border-color: #4d666d;
+}
+button:hover:not(:disabled),
+#report article button:hover:not(:disabled) {
+  border-color: var(--green);
+  box-shadow: inset 0 0 0 1px var(--green);
+}
+nav button[aria-current='true'],
+button[type='submit'],
+#desk .primary,
+#filters button[aria-pressed='true'],
+#report article button:first-of-type {
+  color: #071d19;
+  background: var(--green);
+  border: 1px solid var(--green);
+}
+:focus-visible {
+  outline: 2px solid var(--amber);
+  outline-offset: 1px;
+}
+button:focus-visible {
+  outline-offset: -4px;
+}
+#choices input {
+  accent-color: var(--green);
+}
+#choices label:has(:checked) {
+  background: #1d3741;
+  color: var(--green);
+  border-color: var(--green);
+  box-shadow: inset 3px 0 var(--green);
+}
+#choices small,
+#meter,
+output,
+textarea::placeholder {
+  color: var(--muted);
+}
+#template,
+#retry,
+#address,
+#report article strong,
+#report .record-heading,
+#report article.report-only strong {
+  color: var(--green);
+}
+#choices label {
+  font-size: 14px;
+}
+#message-label textarea {
+  line-height: 1.55;
+}
+#report article {
+  border-left: 3px solid var(--green);
+}
+#report article.report-only {
+  border-left: 3px solid #9eb7de;
+}
+#report article.repair {
+  background: #302821;
+  border-color: var(--amber);
+}
+#report .repair strong {
+  color: var(--amber);
+}
+#report article h3,
+#report .question-body .office-md {
+  color: var(--ink);
+}
+#new-feedback [data-error='true'],
+#feedback {
+  color: #ffb7a0;
+}
+#confirmation {
+  border-left: 3px solid var(--amber);
+}
+#meter {
+  font:
+    12px Menlo,
+    monospace;
+}
+@media (max-width: 420px) {
+  header .commander {
+    display: none;
+  }
+}

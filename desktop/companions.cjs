@@ -81,7 +81,14 @@ function recoverRenderer(contents, reset, exhausted) {
   });
 }
 
-function createCompanions({ origin, office, open, refresh, closeDetails = () => {} }) {
+function createCompanions({
+  origin,
+  office,
+  open,
+  refresh,
+  registerAppearance,
+  closeDetails = () => {},
+}) {
   const { app, BrowserWindow, ipcMain, screen, dialog } = require('electron');
   const preference = path.join(app.getPath('userData'), 'companions.json');
   const file = path.join(__dirname, 'pets.html');
@@ -246,6 +253,7 @@ function createCompanions({ origin, office, open, refresh, closeDetails = () => 
     }));
     capture(false);
     const contents = overlay.webContents;
+    registerAppearance(contents, (target) => target === url);
     for (const event of ['will-navigate', 'will-frame-navigate', 'will-redirect'])
       contents.on(event, (e) => e.preventDefault());
     contents.setWindowOpenHandler(() => ({ action: 'deny' }));

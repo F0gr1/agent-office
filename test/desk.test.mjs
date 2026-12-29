@@ -207,6 +207,7 @@ function ui(proposals = []) {
     order = ['A', 'B'];
   const detail = (id) => ({
     label: '案件' + id,
+    progress: id === 'A' ? '受付への確認依頼' : 'あなたへの質問',
     target: { runId: id, projectId: id, consultationId: id },
     kind: 'ordinary',
     status: 'needs_attention',
@@ -282,7 +283,9 @@ test('提案ボタンから履歴の根拠と下書きを確認しても送信�
   assert.equal(get('destination').hidden, true);
   get('confirm').onclick();
   assert.equal(sent.length, 0);
-  assert.match(get('confirmation').textContent, /読み取り専用/);
+  assert.ok(get('confirmation').find('提案を調査（読み取り専用）'));
+  assert.ok(get('confirmation').find(proposal.instruction));
+  assert.ok(get('confirmation').find('根拠　' + proposal.reason));
   await get('deliver').onclick({ detail: 1 });
   assert.equal(sent.length, 1);
   assert.equal(sent[0].action, 'investigate');
@@ -300,12 +303,27 @@ for (let i = 1; i <= 3; i++)
       await open({ target: 'work', id: 'B' });
       reverse();
       await delayed;
+      assert.equal(get('compose').hidden, true);
+      assert.equal(get('reply').hidden, false);
+      assert.ok(get('report').find('要回答'));
       get('report').find('おすすめを回答欄に入れる').onclick();
+      assert.equal(get('compose').hidden, false);
+      assert.equal(get('reply').hidden, true);
       assert.equal(get('draft').value, 'MacB');
       assert.ok(get('report').find('確認が必要な理由'));
       assert.ok(get('report').find('回答例（編集できます）'));
       get('confirm').onclick();
-      assert.match(get('confirmation').textContent, /質問　B/);
+      const preview = get('confirmation');
+      assert.ok(preview.find('質問　B'));
+      assert.ok(preview.find('案件B'));
+      assert.ok(preview.find('あなたの回答'));
+      assert.ok(preview.find('MacB'));
+      assert.equal(preview.find('案件A'), undefined);
+      assert.equal(sent.length, 0);
+      get('change').onclick();
+      assert.equal(preview.hidden, true);
+      assert.equal(get('draft').value, 'MacB');
+      get('confirm').onclick();
       get('draft').value = '編集';
       get('draft').oninput();
       await get('deliver').onclick();
@@ -313,6 +331,8 @@ for (let i = 1; i <= 3; i++)
       get('confirm').onclick();
       await open({ target: 'close' });
       await open({ target: 'work', id: 'A' });
+      assert.equal(get('report').find('要回答'), undefined);
+      assert.equal(get('report').find('おすすめを回答欄に入れる'), undefined);
       assert.equal(get('draft').value, '');
       await open({ target: 'work', id: 'B' });
       assert.equal(get('draft').value, '編集');

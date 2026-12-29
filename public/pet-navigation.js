@@ -48,9 +48,16 @@ export function petNavigation({
   }
   function open({ target, runId } = {}) {
     if (
-      !['office', 'new', 'work', 'expedition', 'automation', 'results', 'consultation'].includes(
-        target,
-      )
+      ![
+        'office',
+        'flow',
+        'new',
+        'work',
+        'expedition',
+        'automation',
+        'results',
+        'consultation',
+      ].includes(target)
     )
       return;
     cancel();

@@ -1,5 +1,13 @@
+import { runArtifacts } from './artifacts.js';
+import { chatThread } from './chat.js';
 import { markdown } from './markdown.js';
-import { progress, isFindings, questionText, revisionReport } from '../lib/progress.mjs';
+import {
+  progress,
+  isFindings,
+  questionText,
+  revisionReport,
+  decisionContext,
+} from '../lib/progress.mjs';
 import { resultEntries } from './workflow.js';
 import { reportNotes } from '../lib/recorded-tasks.mjs';
 import { verificationGroups } from './verification.js';
@@ -114,7 +122,7 @@ export function conversationEntries(run, filter = 'all') {
       content: run.error,
       at: run.updatedAt,
     });
-  const question = run.escalation?.result?.consultation?.question;
+  const question = questionText(run);
   if (question && !messages.some((m) => m.kind === '社員からの確認' && m.content === question))
     messages.push({
       id: 'consultation',
@@ -152,14 +160,17 @@ const action = (label, fn, cls = 'secondary-button') => {
 const valueText = (value) => (typeof value === 'string' ? value : JSON.stringify(value, null, 2));
 const shortId = (run) => (run?.id ? run.id.slice(0, 8) : '');
 const pages = [
-  ['office', 'ホーム', '⌂'],
-  ['new-task', '新しい依頼', '＋'],
-  ['expedition', '探検隊', '⌕'],
-  ['work', '作業詳細', '◌'],
-  ['talk', 'トーク・履歴', '☏'],
-  ['consultation', '社長に相談', '✦'],
-  ['results', '成果と確認', '✓'],
-  ['services', '作成したサービス', '◇'],
+  ['office', 'ホーム', 'M3 10L12 3 21 10V21H15V14H9V21H3Z'],
+  ['projects', '案件・解説', 'M2 6V4H9L12 7H22V20H2ZM2 10H22'],
+  ['flow', '稼働状況と流れ', 'M3 6H19L15 2M21 18H5L9 22M3 12H8L10 9 14 15 16 12H21'],
+  ['new-task', '新しい依頼', 'M4 4H20V20H4ZM8 12H16M12 8V16'],
+  ['expedition', '探検隊', 'M12 2A10 10 0 1 0 12 22A10 10 0 1 0 12 2ZM16 8L14 14 8 16 10 10Z'],
+  ['work', '作業詳細', 'M3 4H21V20H3ZM7 9H17M7 13H14M7 17H10'],
+  ['talk', 'チャット', 'M3 4H21V17H10L5 21V17H3ZM7 9H17M7 13H12'],
+  ['consultation', '確認事項', 'M7 3H17L22 8V16L17 21H7L2 16V8ZM12 7V13M12 17V16'],
+  ['handoffs', '受け渡し', 'M3 7H21L17 3M21 17H3L7 21'],
+  ['results', '成果と確認', 'M20 12V20H4V4H15M8 11L12 15 21 5'],
+  ['services', '作成したサービス', 'M12 2L22 8 12 14 2 8ZM2 12L12 18 22 12M2 16L12 22 22 16'],
 ];
 
 export function renderReviewQueue(panel, queue, connected) {
@@ -217,8 +228,15 @@ export function createExperience(api) {
   const main = document.querySelector('.main-content');
   const nav = document.querySelector('.rail-nav');
   nav.replaceChildren();
-  pages.forEach(([id, label, symbol]) => {
-    const link = node('a', `${symbol}　${label}`);
+  pages.forEach(([id, label, shape]) => {
+    const link = node('a', label);
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    const path = document.createElementNS(svg.namespaceURI, 'path');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    path.setAttribute('d', shape);
+    svg.append(path);
+    link.prepend(svg);
     link.href = `#${id}`;
     link.dataset.pageLink = id;
     nav.append(link);
@@ -310,7 +328,7 @@ export function createExperience(api) {
   document.querySelector('#new-task').dataset.page = 'new-task';
   document.querySelector('.results-section').dataset.page = 'results';
   document.querySelector('.results-section').id = 'results';
-  document.querySelector('#activity').dataset.page = 'talk';
+
   document.querySelector('#ceo-consultation').dataset.page = 'consultation';
   const status = node('section', null, 'live-status-card');
   status.dataset.page = 'office';
@@ -332,21 +350,26 @@ export function createExperience(api) {
   const talk = node('section', null, 'experience-panel');
   talk.id = 'talk';
   talk.dataset.page = 'talk';
-  talk.append(
-    node('p', '入力と報告', 'eyebrow small'),
-    node('h1', 'トーク・履歴'),
-    node('p', '元の入力から担当の報告まで、記録された順に確認できます。'),
-  );
+  const heading = node('div', null, 'chat-heading');
+  const caseLabel = node('p', null, 'eyebrow small');
+  const title = node('div');
+  title.append(caseLabel, node('h1', 'チャット'));
   const filterLabel = node('label', '表示する担当');
   filterLabel.htmlFor = 'talk-filter';
+  heading.append(title, filterLabel);
+  talk.append(heading);
   const filter = node('select');
   filter.id = 'talk-filter';
   filterLabel.append(filter);
-  talk.append(filterLabel);
   const messages = node('div', null, 'talk-messages');
   messages.setAttribute('aria-live', 'polite');
   talk.append(messages);
-  document.querySelector('#activity').before(talk);
+  const activity = document.querySelector('#activity');
+  const log = node('details', null, 'chat-more');
+  log.append(node('summary', '作業のタイムライン'));
+  activity.before(talk);
+  log.append(activity);
+  talk.append(log);
   const final = node('section', null, 'final-result-card');
   document.querySelector('#run-results').before(final);
   const resultFilterLabel = node('label', '担当別の結果');
@@ -357,7 +380,7 @@ export function createExperience(api) {
   final.after(resultFilterLabel);
   const emptyConsult = node('section', null, 'experience-panel');
   emptyConsult.dataset.page = 'consultation';
-  emptyConsult.append(node('h1', '相談'), node('p', '選択中の依頼に相談の記録はありません。'));
+  emptyConsult.append(node('h1', '確認事項'), node('p', '選択中の依頼に確認事項はありません。'));
   document.querySelector('#ceo-consultation').after(emptyConsult);
   let talkFilter = 'all',
     resultRole = 'all',
@@ -402,7 +425,7 @@ export function createExperience(api) {
     window.scrollTo({ top: 0, behavior: 'instant' });
   }
   window.addEventListener('hashchange', () => {
-    if (document.querySelector('.settings-dialog[open]')) return;
+    if (document.querySelector('.settings-dialog[open]') || page === location.hash.slice(1)) return;
     applyPage(location.hash.slice(1));
     if (location.hash === '#services') void refreshService();
   });
@@ -426,9 +449,13 @@ export function createExperience(api) {
     const run = api.run(),
       roles = api.roles(),
       online = api.connected();
+    const answered = Boolean(run && api.answered(run));
+    const label = run ? (run.project?.label || '個別案件') + ' ・ ' + shortId(run) : '';
+    document.getElementById('handoff-project').textContent = label;
     emptyConsult.hidden =
       Boolean(run?.escalation) || ['failed', 'needs_attention'].includes(run?.status);
     const sig = JSON.stringify([
+      answered,
       run?.id,
       run?.rootInstruction,
       run?.instruction,
@@ -474,10 +501,10 @@ export function createExperience(api) {
           details,
           node(
             'small',
-            `${api.status(displayRunStatus(run, online, true, api.stopping()), run)} · ${api.role(run.stage).name}`,
+            `${answered ? '回答済み' : api.status(displayRunStatus(run, online, true, api.stopping()), run)} · ${api.role(run.stage).name}`,
           ),
         );
-        if (['needs_attention', 'failed'].includes(run.status)) {
+        if (!answered && ['needs_attention', 'failed'].includes(run.status)) {
           const revision = revisionReport(run);
           brief.append(
             node(
@@ -489,10 +516,7 @@ export function createExperience(api) {
               'p',
               questionText(run) ||
                 revision?.issues[0] ||
-                run.escalation?.result?.issues?.[0] ||
-                run.escalation?.result?.summary ||
-                run.escalation?.reason ||
-                run.error ||
+                decisionContext(run).reason ||
                 '相談の記録を確認してください。',
             ),
             action(
@@ -514,7 +538,9 @@ export function createExperience(api) {
               ? run.acceptance?.status === 'accepted'
                 ? '成果を受け入れました'
                 : 'AIの確認完了 · あなたの確認待ち'
-              : view.headline || (run ? api.status(run.status) : '依頼を待っています'),
+              : answered
+                ? '回答済み'
+                : view.headline || (run ? api.status(run.status) : '依頼を待っています'),
         ),
       );
       const working = roles.filter((role) => api.agentStatus(run, role.id) === 'working');
@@ -529,23 +555,27 @@ export function createExperience(api) {
                 ? working
                     .map((role) => `${role.name}：${api.agentMessage(run, role.id)}`)
                     .join(' ／ ')
-                : run?.status === 'needs_attention'
-                  ? isFindings(run) || revisionReport(run)
-                    ? 'モカからの報告です。返信は不要です。'
-                    : progress(run) + ' · 相談を開いて詳細を確認してください。'
-                  : run?.status === 'completed' && run.acceptance?.status !== 'accepted'
-                    ? '成果を開いて内容を確認してください。'
-                    : run
-                      ? '現在、作業中の担当はいません。'
-                      : '必要な担当は、依頼後に指揮官が選びます。',
+                : answered
+                  ? '続きは新しい実行で確認できます。'
+                  : run?.status === 'needs_attention'
+                    ? isFindings(run) || revisionReport(run)
+                      ? 'モカからの報告です。返信は不要です。'
+                      : progress(run) + ' · 「確認事項」で詳細を確認できます。'
+                    : run?.status === 'completed' && run.acceptance?.status !== 'accepted'
+                      ? '成果を開いて内容を確認してください。'
+                      : run
+                        ? '現在、作業中の担当はいません。'
+                        : '必要な担当は、依頼後に指揮官が選びます。',
         ),
       );
       status.append(
         action(
           run && ['needs_attention', 'failed'].includes(run.status)
-            ? isFindings(run) || revisionReport(run)
-              ? '報告を読む'
-              : '相談を確認する'
+            ? answered
+              ? '回答済みの記録を見る'
+              : isFindings(run) || revisionReport(run)
+                ? '報告を読む'
+                : '確認事項を見る'
             : !online
               ? '接続設定を確認'
               : run
@@ -583,6 +613,13 @@ export function createExperience(api) {
       run?.tasks,
       run?.agents,
       run?.requestContext?.historyRefs,
+      run?.instruction,
+      run?.project?.label,
+      run?.status,
+      run?.error,
+      run?.escalation,
+      answered,
+      roleOptions,
       talkFilter,
     ]);
     if (ts !== talkSignature) {
@@ -590,44 +627,33 @@ export function createExperience(api) {
       const entries = conversationEntries(run, talkFilter);
       messages.replaceChildren();
       if (!entries.length) messages.append(node('p', 'まだ記録された入力・報告はありません。'));
-      for (const message of entries) {
-        const article = node(
-          'article',
-          null,
-          `talk-message ${message.roleId === 'user' ? 'from-user' : ''}`,
-        );
-        if (message.taskId) article.dataset.taskId = message.taskId;
-        article.append(
-          node(
-            'strong',
-            message.roleId === 'user'
-              ? 'あなた'
-              : api.role(message.roleId).name +
-                  (message.kind === '担当への依頼' ? ' への指示' : ''),
+      caseLabel.textContent = label;
+      const waiting =
+        !answered &&
+        run?.status === 'needs_attention' &&
+        run.escalation?.status === 'awaiting_user' &&
+        entries.some((m) => m.kind === '社員からの確認' && m.content === questionText(run));
+      if (entries.length)
+        messages.append(
+          chatThread(
+            entries.map((message) => ({
+              ...message,
+              name: message.roleId === 'user' ? 'あなた' : api.role(message.roleId).name,
+            })),
+            {
+              finalContent: finalResult(run)?.content,
+              filtered: talkFilter !== 'all',
+              openLabel:
+                progress(run) === '受付への確認依頼'
+                  ? '受付への確認内容を見る'
+                  : '質問を確認して回答する',
+              openQuestion: waiting ? () => navigate('consultation') : null,
+            },
           ),
-          node(
-            'small',
-            `${message.kind} · ${message.at ? new Date(message.at).toLocaleString('ja-JP') : '時刻の記録なし'}`,
-          ),
         );
-        const details = node('details');
-        details.open = message.roleId === 'user' || message.kind === '社員からの確認';
-        details.append(
-          node(
-            'summary',
-            message.roleId === 'user' || details.open
-              ? '全文'
-              : String(valueText(message.content) || '').slice(0, 180) || '報告の全文',
-          ),
-          markdown(valueText(message.content)),
-        );
-        article.append(details);
-        messages.append(article);
-      }
       const refs = run?.requestContext?.historyRefs || [];
       const box = node('aside', null, 'history-reference');
       box.append(node('h3', '参照したCodex履歴'));
-      if (!refs.length) box.append(node('p', 'この依頼に履歴参照は添付されていません。'));
       refs.forEach((ref) => {
         box.append(node('strong', ref.title), node('p', `ID：${ref.id}`), node('p', ref.cwd));
       });
@@ -637,7 +663,7 @@ export function createExperience(api) {
           '履歴参照はタイトル・ID・フォルダーのみ。会話本文は未取得です。Officeの報告とCodexの元チャットは別の記録です。',
         ),
       );
-      messages.append(box);
+      if (refs.length) messages.append(box);
     }
     const canContinue = api.canContinue();
     const fs = JSON.stringify([
@@ -655,6 +681,14 @@ export function createExperience(api) {
       final.append(
         node('h3', run?.status === 'completed' ? '指揮官の最終結果' : '最終結果はまだありません'),
       );
+      const reports = [...resultEntries(run).map((t) => t.result), run?.agents?.commander?.result];
+      if (
+        run &&
+        reports.some(
+          (report) => report?.artifacts?.length || /閲覧先|成果物|解説ページ/.test(report?.content),
+        )
+      )
+        final.append(runArtifacts(run, api.mutate));
       if (result) {
         final.append(markdown(result.summary));
         final.append(
@@ -759,8 +793,12 @@ export function createExperience(api) {
     const match = [...messages.querySelectorAll('[data-task-id]')].find(
       (item) => item.dataset.taskId === taskId,
     );
-    match?.querySelector('summary')?.focus();
-    match?.scrollIntoView({ block: 'center' });
+    if (match) {
+      const group = match.closest('details');
+      if (group) group.open = true;
+      match.focus({ preventScroll: true });
+      match.scrollIntoView({ block: 'center' });
+    }
   }
   function selectResultsTask(taskId) {
     resultRole = 'all';

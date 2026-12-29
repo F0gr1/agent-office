@@ -1,17 +1,17 @@
 import { marked } from 'marked';
 
-// Parse Markdown, but only create known DOM nodes. HTML, images and links
-// from an agent never become active content or trigger network requests.
+// Only create known DOM nodes. References are inert by default. The project
+// reader can replace them with buttons that select a source inside the reader.
 function element(tag, value) {
   const el = document.createElement(tag);
   if (value != null) el.textContent = value;
   return el;
 }
-function render(parent, tokens) {
+function render(parent, tokens, reference) {
   for (const t of tokens) {
     const children = (tag, items = t.tokens) => {
       const el = element(tag);
-      if (items) render(el, items);
+      if (items) render(el, items, reference);
       else el.textContent = t.text;
       parent.append(el);
       return el;
@@ -36,14 +36,14 @@ function render(parent, tokens) {
         parent.append(element(t.type));
         break;
       case 'text':
-        if (t.tokens) render(parent, t.tokens);
-        else parent.append(t.text);
+        if (t.tokens) render(parent, t.tokens, reference);
+        else parent.append(reference?.(t) ?? t.text);
         break;
       case 'escape':
         parent.append(t.text);
         break;
       case 'codespan':
-        parent.append(element('code', t.text));
+        parent.append(reference?.(t) ?? element('code', t.text));
         break;
       case 'code': {
         const pre = element('pre');
@@ -56,7 +56,7 @@ function render(parent, tokens) {
         if (t.ordered) list.start = t.start;
         for (const item of t.items) {
           const li = element('li');
-          render(li, item.tokens);
+          render(li, item.tokens, reference);
           list.append(li);
         }
         parent.append(list);
@@ -78,7 +78,7 @@ function render(parent, tokens) {
             const tr = element('tr');
             for (const cell of row) {
               const td = element(tag);
-              render(td, cell.tokens);
+              render(td, cell.tokens, reference);
               tr.append(td);
             }
             group.append(tr);
@@ -91,6 +91,11 @@ function render(parent, tokens) {
       }
       case 'link':
       case 'image': {
+        const button = reference?.(t);
+        if (button) {
+          parent.append(button);
+          break;
+        }
         const label = children('span');
         label.className = 'md-reference';
         if (t.href !== t.text) label.append(' （' + t.href + '）');
@@ -101,7 +106,7 @@ function render(parent, tokens) {
     }
   }
 }
-export function markdown(value) {
+export function markdown(value, { reference } = {}) {
   const source = String(value ?? '');
   const box = element('div');
   box.className = 'office-md';
@@ -117,7 +122,7 @@ export function markdown(value) {
   }
   const body = element('div');
   try {
-    render(body, marked.lexer(source, { gfm: true, breaks: true }));
+    render(body, marked.lexer(source, { gfm: true, breaks: true }), reference);
   } catch {
     box.append(raw());
     return box;

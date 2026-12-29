@@ -258,8 +258,7 @@ h2[tabindex='-1']:focus {
 .final-result-card details {
   margin: 18px 0;
 }
-.final-result-card pre,
-.talk-message pre {
+.final-result-card pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font: inherit;
@@ -281,32 +280,6 @@ h2[tabindex='-1']:focus {
 }
 .talk-messages {
   display: grid;
-}
-.talk-message {
-  border-left: 3px solid #a9c5a6;
-  min-width: 0;
-}
-.talk-message.from-user {
-  border-color: #d1aa88;
-}
-.talk-message strong,
-.talk-message small {
-  display: block;
-}
-.talk-message small {
-  color: #647969;
-  margin: 7px 0 12px;
-  font-size: 11px;
-}
-.talk-message summary {
-  cursor: pointer;
-  font-size: 13px;
-  line-height: 1.8;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.talk-message pre {
-  font-size: 12px;
 }
 .history-reference,
 .project-history {
@@ -680,8 +653,7 @@ h2[tabindex='-1']:focus {
 .team-list summary,
 .request-options summary,
 .detail-input-context summary,
-.final-result-card summary,
-.talk-message summary {
+.final-result-card summary {
   min-height: 44px;
   align-content: center;
 }
@@ -691,7 +663,6 @@ h2[tabindex='-1']:focus {
 .results-section,
 .new-task-section,
 .final-result-card,
-.talk-message,
 .history-reference,
 .project-history,
 .ceo-consultation {
@@ -937,14 +908,6 @@ h2[tabindex='-1']:focus {
   gap: 10px;
   margin-top: 14px;
 }
-.talk-message {
-  padding: 14px 0;
-  border-bottom: 1px solid var(--line);
-  background: transparent;
-}
-.talk-message.from-user {
-  background: transparent;
-}
 .request-context {
   border-radius: 0;
   background: transparent;
@@ -1003,10 +966,13 @@ h2[tabindex='-1']:focus {
     display: none;
   }
   body[data-page='work'] .history-section,
+  body[data-page='handoffs'] .history-section,
   body[data-page='talk'] .history-section,
   body[data-page='results'] .history-section {
     display: block;
   }
+  body[data-page='flow'] .request-context,
+  body[data-page='consultation'] .request-context,
   body[data-page='new-task'] .request-context,
   body[data-page='office'] .request-context {
     display: none;
@@ -1189,8 +1155,7 @@ label[for='quick-text'] {
 #expedition-minutes {
   width: 6rem;
 }
-#expedition-candidates article,
-.handoffs-panel {
+#expedition-candidates article {
   border-top: 1px solid var(--line);
   margin-top: 1rem;
   padding: 1rem 0;

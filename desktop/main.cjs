@@ -5,6 +5,7 @@ const {
   dialog,
   Menu,
   nativeImage,
+  ipcMain,
   session,
   shell,
   Tray,
@@ -247,6 +248,7 @@ async function createWindow() {
       sandbox: true,
       nodeIntegration: false,
       webviewTag: false,
+      preload: path.join(__dirname, 'appearance-preload.cjs'),
     },
   });
   protectWindow(window.webContents);
@@ -373,6 +375,11 @@ if (!app.requestSingleInstanceLock()) {
         dataDir: preferred ? path.join(root, '.data') : path.join(userData, 'data'),
       });
       origin = server.origin;
+      const registerAppearance = require('./appearance.cjs').createAppearance(userData, ipcMain);
+      registerAppearance(
+        window.webContents,
+        (url) => isAppUrl(url, origin) && ['/', '/index.html'].includes(new URL(url).pathname),
+      );
       refreshTrayMenu();
       const initialRunId = pendingRunId;
       pendingRunId = null;
@@ -397,12 +404,15 @@ if (!app.requestSingleInstanceLock()) {
           void drainRunSelection();
         });
         const letter = require('./letter.cjs').createLetter({
+          registerAppearance,
+          showFlow: () => openFromPets('flow'),
           origin,
           root,
           displayId: () => companions.displayId,
           isQuitting: () => quitting,
         });
         companions = createCompanions({
+          registerAppearance,
           origin,
           office: window,
           open: (target, id) =>

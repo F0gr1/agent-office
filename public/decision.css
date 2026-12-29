@@ -1,0 +1,44 @@
+.decision-panel {
+  background: var(--panel, #fffefa);
+  color: var(--ink, #382e26);
+  margin: 12px 0;
+  padding: 2px 14px;
+  border: 1px solid var(--line, #e3d6c0);
+  border-radius: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.decision-panel > div {
+  padding: 10px 0;
+}
+.decision-panel > div + div {
+  border-top: 1px solid var(--line, #e3d6c0);
+}
+#report article .decision-panel h3,
+#report .decision-panel h3,
+.ceo-consultation .decision-panel h3 {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--green, #24604a);
+  margin: 0 0 4px;
+}
+.decision-panel ul {
+  padding-left: 18px;
+  margin: 0;
+  font-size: 13px;
+}
+.decision-panel li {
+  white-space: pre-wrap;
+}
+#report .decision-panel details,
+.ceo-consultation .decision-panel details {
+  border: 0;
+  background: none;
+  padding: 0;
+  margin: 4px 0 0;
+}
+.decision-panel summary {
+  font-size: 13px;
+  cursor: pointer;
+  color: var(--green, #24604a);
+}

@@ -159,6 +159,7 @@ test('メモリの多い端末を選び、圧力・CPU・空きディスク・�
 test('初期状態で接続せず、確認のみでは質問とプロジェクト情報を送信しない', async (t) => {
   const { pool, question, local, state, options, deps } = fixture(t);
   assert.equal((await pool.status()).peer.state, 'off');
+  assert.equal((await pool.status()).peerReviewMinimumMiB, 300);
   await pool.run(question(), local);
   assert.equal(state.requests.length, 0);
   deps.getRunner = () => {
@@ -175,6 +176,20 @@ test('初期状態で接続せず、確認のみでは質問とプロジェク�
   assert.deepEqual((await new MachinePool(options).status()).config, view.config);
   await pool.save({ mode: 'off' });
   assert.equal((await new MachinePool(options).status()).peer.state, 'off');
+});
+
+test('サブのPR基準だけがスワップ空きに連動し、通常質問は128MiBを維持する', async (t) => {
+  const { pool, state } = fixture(t);
+  state.peer = load(128, { swapFreeBytes: 512 * MiB, swapOutPages: 0 });
+  const view = await pool.save(config);
+  assert.equal(view.peer.load.swapFreeBytes, 512 * MiB);
+  assert.equal(view.peerReviewMinimumMiB, 150);
+  assert.equal(view.peer.error, '');
+  state.peer = load(128, { swapOutPages: 0 });
+  const legacy = await pool.status(true);
+  assert.equal(legacy.peer.load.swapFreeBytes, null);
+  assert.equal(legacy.peerReviewMinimumMiB, 300);
+  assert.equal(legacy.peer.error, '');
 });
 
 test('接続先、親ディレクトリ、登録案件を検査し、壊れた設定から接続しない', async (t) => {

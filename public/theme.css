@@ -57,7 +57,7 @@
 }
 
 :root[data-theme='dark'] :is(.sidebar, .detail-panel) {
-  background: #1d2921;
+  background: var(--panel);
   border-color: var(--line);
 }
 :root[data-theme='dark'] :is(.topbar, .rail-footer, .model-row, .activity-list li, .result-task) {
@@ -101,7 +101,7 @@
     .settings-dialog-v2 small,
     .settings-dialog-v2 .settings-field-hint
   ) {
-  color: #bacbbb;
+  color: var(--muted);
 }
 :root[data-theme='dark'] :is(.rail-nav a:hover, .history-item:hover) {
   background: #304336;
@@ -129,12 +129,12 @@
     .result-copy,
     .result-copy-feedback
   ) {
-  background: #304537;
-  border-color: #668873;
-  color: #e3f3df;
+  background: var(--panel);
+  border-color: var(--line);
+  color: var(--ink);
 }
 :root[data-theme='dark'] :is(.theme-toggle, .motion-toggle):hover:not(:disabled) {
-  background: #405d48;
+  background: var(--mint);
 }
 :root[data-theme='dark']
   :is(
@@ -146,7 +146,7 @@
     .office-hint,
     .team-list summary
   ) {
-  color: #a8c4a9;
+  color: var(--muted);
 }
 :root[data-theme='dark']
   :is(
@@ -263,10 +263,9 @@
     .current-run-summary .run-meta,
     .workspace-field small,
     .project-picker small,
-    .request-context small,
-    .talk-message small
+    .request-context small
   ) {
-  color: #b9cbb8;
+  color: var(--muted);
 }
 :root[data-theme='dark']
   :is(
@@ -276,7 +275,6 @@
     .workflow-node,
     .result-role,
     .final-result-card,
-    .talk-message,
     .settings-dialog-v2 .settings-badge
   ) {
   background: #304436;
@@ -289,7 +287,6 @@
     .workflow-node.is-revise,
     .execution-progress.is-stale,
     .detail-status.working,
-    .talk-message.from-user,
     .room-speech[data-tone='working']
   ) {
   background: #493c2a;
@@ -336,21 +333,14 @@
   color: #a9dfae;
 }
 :root[data-theme='dark']
-  :is(
-    .final-result-card pre,
-    .talk-message pre,
-    .result-task-content,
-    .execution-stats span,
-    .provider-card code
-  ) {
-  background: #1d2a22;
+  :is(.final-result-card pre, .result-task-content, .execution-stats span, .provider-card code) {
+  background: var(--paper);
   border-color: var(--line);
   color: var(--ink);
 }
 :root[data-theme='dark']
   :is(
     .final-result-card,
-    .talk-message,
     .result-role,
     .request-review,
     .project-history,
@@ -359,21 +349,18 @@
   ) {
   border-color: #5a7560;
 }
-:root[data-theme='dark'] .talk-message.from-user {
-  border-left-color: #d6a476;
-}
 :root[data-theme='dark'] :is(.acceptance-state, .brief-attention) {
   border-color: var(--line);
 }
 
 /* Forms and selected options retain their own surface and visible keyboard focus. */
 :root[data-theme='dark'] :is(input, textarea, select) {
-  background: #18241c;
+  background: var(--paper);
   color: var(--ink);
-  border-color: #698571;
+  border-color: var(--input-line, #698571);
 }
 :root[data-theme='dark'] :is(input, textarea)::placeholder {
-  color: #a8b9a8;
+  color: var(--muted);
 }
 :root[data-theme='dark']
   :is(
@@ -385,9 +372,9 @@
     .results-section > label select,
     .office-render-choice select
   ) {
-  background: #18241c;
+  background: var(--paper);
   color: var(--ink);
-  border: 1px solid #698571;
+  border: 1px solid var(--input-line, #698571);
 }
 :root[data-theme='dark'] :is(button, a, input, textarea, select, summary):focus-visible {
   outline: 3px solid #ffd29d;
@@ -395,12 +382,12 @@
 }
 :root[data-theme='dark']
   :is(.new-task-section input, .new-task-section textarea, .new-task-section select):focus {
-  border-color: #b9dfa9;
-  box-shadow: 0 0 0 3px #6b8f66;
+  border-color: var(--green);
+  box-shadow: 0 0 0 3px var(--input-focus, #6b8f66);
 }
 :root[data-theme='dark'] :is(.primary-button, .settings-dialog-v2 #settings-save:not(:disabled)) {
-  background: #a5d2a6;
-  color: #17271c;
+  background: var(--key, #a5d2a6);
+  color: var(--key-ink, #17271c);
 }
 :root[data-theme='dark'] .primary-button:hover {
   background: #bbe4ba;
@@ -466,7 +453,7 @@
 
 /* The settings dialog is created by JavaScript and lives outside the app shell. */
 :root[data-theme='dark'] :is(.settings-dialog, .settings-dialog-v2) {
-  background: #1d2921;
+  background: var(--panel);
   border-color: var(--line);
   color: var(--ink);
 }
@@ -487,7 +474,7 @@
     .provider-card
   ) {
   background: transparent;
-  border-color: #526b58;
+  border-color: var(--line);
   color: var(--ink);
 }
 :root[data-theme='dark']
@@ -496,8 +483,8 @@
     .settings-dialog-v2 .settings-jumps a,
     .settings-dialog-v2 #settings-agent-list button
   ) {
-  background: #344a39;
-  border-color: #6a8a71;
+  background: var(--mint);
+  border-color: var(--line);
   color: var(--ink);
 }
 :root[data-theme='dark']
@@ -505,8 +492,8 @@
     .settings-dialog-v2 #settings-agent-list button[aria-pressed='true'],
     #settings-agent-list button[aria-pressed='true']
   ) {
-  background: #45664b;
-  border-color: #b2dcad;
+  background: var(--mint);
+  border-color: var(--green);
 }
 :root[data-theme='dark']
   :is(
@@ -517,8 +504,8 @@
     #agent-editor textarea,
     #agent-editor select
   ) {
-  background: #18241c;
-  border-color: #698571;
+  background: var(--paper);
+  border-color: var(--input-line, #698571);
   color: var(--ink);
 }
 :root[data-theme='dark']
@@ -535,7 +522,7 @@
     .settings-dialog-v2 #settings-agent-list button span,
     .settings-dialog-v2 .settings-section-heading h3 span
   ) {
-  color: #c1d1bf;
+  color: var(--muted);
 }
 :root[data-theme='dark']
   :is(

@@ -1,0 +1,326 @@
+#flow {
+  max-width: 1160px;
+  margin: 20px auto 48px;
+  overflow-wrap: anywhere;
+  container-type: inline-size;
+  font-size: 14px;
+  line-height: 1.7;
+}
+#flow h1 {
+  font-size: 25px;
+  margin: 8px 0 16px;
+}
+#flow h2 {
+  font-size: 16px;
+  margin: 22px 0 10px;
+}
+.flow-tabs {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.flow-tabs button,
+#flow-jobs button {
+  border: 1px solid var(--line);
+  color: var(--ink);
+  background: var(--panel);
+  border-radius: 10px;
+  font: inherit;
+  font-weight: 650;
+  padding: 8px 14px;
+  cursor: pointer;
+}
+.flow-tabs button[aria-pressed='true'] {
+  background: var(--green);
+  color: var(--panel);
+  border-color: var(--green);
+}
+.flow-tabs button:hover,
+#flow-jobs button:hover {
+  border-color: var(--green);
+}
+.flow-note {
+  font-size: 13px;
+  color: var(--muted);
+  margin: 14px 0;
+}
+.flow-path,
+.flow-team {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 31px;
+  padding: 0;
+  list-style: none;
+}
+.flow-path li,
+.flow-team li {
+  position: relative;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 16px;
+  min-width: 0;
+}
+.flow-path li:not(:last-child)::after {
+  position: absolute;
+  content: '→';
+  font-size: 20px;
+  right: -32px;
+  width: 31px;
+  text-align: center;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--green);
+}
+.flow-path strong,
+.flow-path b,
+.flow-path span {
+  display: block;
+}
+.flow-path strong {
+  font-size: 15px;
+}
+.flow-path b {
+  color: var(--green);
+  margin: 6px 0;
+}
+.flow-path span {
+  font-size: 13px;
+  white-space: pre-line;
+}
+.flow-warning {
+  border-left: 3px solid var(--coral);
+  padding-left: 10px;
+}
+.flow-team {
+  grid-auto-flow: row;
+  grid-template-columns: repeat(auto-fit, minmax(95px, 1fr));
+  gap: 7px;
+}
+.flow-team li {
+  text-align: center;
+  padding: 10px 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.flow-team li.is-busy {
+  background: var(--mint);
+  border-color: var(--green);
+}
+.flow-team .avatar-svg {
+  display: block;
+  width: 53px;
+  height: 53px;
+  animation: none;
+}
+.flow-team small {
+  font-size: 11px;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+.flow-team span {
+  margin-top: auto;
+  font-size: 11px;
+  font-weight: 700;
+}
+.flow-team .is-busy span {
+  color: var(--panel);
+  background: var(--green);
+  padding: 1px 10px;
+  border-radius: 20px;
+}
+.flow-review {
+  background: var(--mint);
+  border-radius: 12px;
+  padding: 12px 16px;
+}
+.flow-review span {
+  display: block;
+}
+#flow-jobs button {
+  display: grid;
+  grid-template-columns: minmax(120px, auto) 1fr auto;
+  gap: 12px;
+  text-align: left;
+  width: 100%;
+  margin: 6px 0;
+  align-items: center;
+}
+#flow-jobs span {
+  font-weight: 400;
+}
+#flow-jobs b {
+  color: var(--green);
+  font-size: 13px;
+}
+@container (max-width:720px) {
+  .flow-path {
+    grid-auto-flow: row;
+    grid-auto-rows: auto;
+    gap: 26px;
+  }
+  .flow-path li:not(:last-child)::after {
+    content: '↓';
+    left: 50%;
+    top: 100%;
+    transform: translate(-50%, -3px);
+  }
+  .flow-tabs button {
+    font-size: 13px;
+    padding: 7px 9px;
+  }
+  #flow-jobs button {
+    grid-template-columns: 1fr auto;
+    gap: 2px;
+  }
+  #flow-jobs span {
+    grid-column: 1;
+    grid-row: 2;
+  }
+}
+
+.flow-heading,
+#flow-test {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+#flow-site {
+  color: var(--green);
+  font-size: 13px;
+  text-underline-offset: 3px;
+}
+#flow-test {
+  justify-content: flex-start;
+  margin: 16px 0 0;
+}
+#attention-run,
+#flow-case {
+  max-width: 100%;
+  min-width: 0;
+  padding: 8px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+}
+
+#attention-list {
+  display: block;
+  font-size: 13px;
+  font-weight: 700;
+  margin-top: 18px;
+}
+#attention-run {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  font-weight: 400;
+}
+
+/* Only an unanswered question addressed to the user gets this treatment. */
+#flow-questions {
+  --reply-accent: #914200;
+  margin-block: 14px 20px;
+}
+:root[data-theme='dark'] #flow-questions {
+  --reply-accent: #ffbe7b;
+}
+#flow-questions h2 {
+  color: var(--reply-accent);
+  margin: 0 0 6px;
+}
+#flow-questions button {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 15px;
+  width: 100%;
+  text-align: left;
+  color: var(--ink);
+  background: color-mix(in srgb, #ffad4a 10%, var(--panel));
+  border: 1px solid color-mix(in srgb, var(--reply-accent) 55%, var(--line));
+  border-left: 4px solid var(--reply-accent);
+  padding: 14px 18px;
+  margin: 7px 0;
+  border-radius: 10px;
+  cursor: pointer;
+  font: inherit;
+}
+#flow-questions button:hover {
+  border-color: var(--reply-accent);
+  background: color-mix(in srgb, #ffad4a 17%, var(--panel));
+}
+#flow-questions b,
+#command .unit-counts .personal-count:enabled,
+#pending-list .for-you b {
+  background: #ffbf73;
+  color: #35200c;
+  font-weight: 750;
+  text-decoration: none;
+}
+#command .unit-counts .personal-count:enabled b {
+  color: inherit;
+}
+#command .unit-counts .personal-count:enabled:hover {
+  background: #ffd39a;
+}
+#flow-questions b,
+#pending-list .for-you b {
+  font-size: 12px;
+  padding: 3px 8px;
+  border-radius: 5px;
+}
+#flow-questions small {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+}
+#flow-questions strong {
+  display: block;
+  font-size: 16px;
+  line-height: 1.6;
+  margin-top: 3px;
+}
+#flow-questions em {
+  color: var(--reply-accent);
+  font-style: normal;
+  font-weight: 700;
+  font-size: 13px;
+}
+#flow-jobs details {
+  border-top: 1px solid var(--line);
+  margin-top: 12px;
+}
+#flow-jobs summary {
+  padding: 12px 0;
+  cursor: pointer;
+  font-weight: 650;
+}
+#flow-jobs summary:focus-visible,
+#flow-jobs button:focus-visible,
+#flow-questions button:focus-visible,
+#command .personal-count:focus-visible {
+  outline: 3px solid var(--green);
+  outline-offset: 2px;
+}
+@container (max-width:620px) {
+  #flow-questions button {
+    grid-template-columns: auto 1fr;
+    gap: 7px 12px;
+    padding: 12px;
+  }
+  #flow-questions button span {
+    grid-column: 1/-1;
+    grid-row: 2;
+  }
+  #flow-questions em {
+    justify-self: end;
+  }
+}

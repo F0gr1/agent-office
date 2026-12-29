@@ -39,12 +39,13 @@ test('reports CPU deltas, free memory once and available home blocks', async (t)
     freeBytes: 256,
     availableBytes: 256,
     swapOutPages: null,
+    swapFreeBytes: null,
     pressure: mac ? 'normal' : 'unknown',
     cpuPercent: 25,
     diskFreeBytes: 12288,
   });
   assert.equal(data.stat.mock.calls[0].arguments[0], '/home/example');
-  assert.equal(data.exec.mock.callCount(), mac ? 2 : 0);
+  assert.equal(data.exec.mock.callCount(), mac ? 3 : 0);
   if (mac) {
     const [file, args, options] = data.exec.mock.calls[0].arguments;
     assert.equal(file, '/usr/sbin/sysctl');
@@ -62,6 +63,7 @@ test('preserves measured zeros', async (t) => {
     freeBytes: 0,
     availableBytes: 0,
     swapOutPages: null,
+    swapFreeBytes: null,
     pressure: mac ? 'warning' : 'unknown',
     cpuPercent: 0,
     diskFreeBytes: 0,
@@ -78,6 +80,7 @@ test('rejects inconsistent memory, counter rollback and invalid disk size', asyn
     freeBytes: null,
     availableBytes: null,
     swapOutPages: null,
+    swapFreeBytes: null,
     pressure: mac ? 'critical' : 'unknown',
     cpuPercent: null,
     diskFreeBytes: null,
@@ -86,6 +89,7 @@ test('rejects inconsistent memory, counter rollback and invalid disk size', asyn
 
 const missing = {
   swapOutPages: null,
+  swapFreeBytes: null,
   totalBytes: null,
   freeBytes: null,
   availableBytes: null,
@@ -104,6 +108,35 @@ test('uses the increase in swapouts across the sampling interval', { skip: !mac 
   assert.equal(sample.swapOutPages, 13);
   assert.equal(sample.pressure, 'normal');
 });
+
+test(
+  'macOS swap capacity stays separate from RAM and malformed readings fail closed',
+  { skip: !mac },
+  async (t) => {
+    const data = fixture(t);
+    const readings = [
+      [
+        'total = 2048.00M  used = 593.38M  free = 1454.62M  (encrypted)\n',
+        Math.floor(1454.62 * 1024 ** 2),
+      ],
+      ['total = 1024.00M used = 512.00M free = 512.00M', 512 * 1024 ** 2],
+      ['total = 0.00M used = 0.00M free = 0.00M', 0],
+      ['total = 1024.00M used = 800.00M free = 512.00M', null],
+      ['total = 1024.00M used = 0.00M free = 1024.00K', null],
+      ['total = 1024.00M used = 0.00M free = 1024.00M', null, Error('denied')],
+    ];
+    for (const [stdout, expected, error] of readings) {
+      data.exec.mock.mockImplementation((file, args, options, done) =>
+        args[1] === 'vm.swapusage' ? done(error, stdout) : done(null, '1'),
+      );
+      data.samples = [[core(0, 1)], [core(0, 2)]];
+      const sample = await sampleLoad();
+      assert.equal(sample.swapFreeBytes, expected);
+      assert.equal(sample.availableBytes, 256);
+      assert.equal(sample.pressure, 'normal');
+    }
+  },
+);
 
 test('rejects nonfinite values, overflow, unrecognized pressure and zero elapsed ticks', async (t) => {
   const data = fixture(t, '1 extra');

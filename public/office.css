@@ -1,0 +1,335 @@
+#office .topbar {
+  height: auto;
+  min-height: 56px;
+  padding: 8px 0;
+  gap: 8px;
+  flex-wrap: wrap;
+  color: var(--ink);
+}
+#office .topbar-right {
+  gap: 8px;
+}
+#office .topbar > span:first-child {
+  white-space: nowrap;
+}
+@media (max-width: 1100px) {
+  #today-label,
+  .topbar-sun {
+    display: none;
+  }
+}
+@media (max-width: 970px) {
+  #office .topbar > span:first-child {
+    display: none;
+  }
+}
+@media (max-width: 510px) {
+  #office .topbar > span:first-child {
+    display: block;
+    letter-spacing: 0;
+  }
+  #office .topbar-right {
+    width: 100%;
+    justify-content: flex-end;
+  }
+  #office .topbar-right button {
+    font-size: 11px;
+  }
+}
+.hero > a {
+  white-space: nowrap;
+  color: var(--green);
+  font-size: 13px;
+  font-weight: 700;
+  text-underline-offset: 4px;
+}
+.console-work {
+  display: contents;
+}
+.quick-intake {
+  container: quick / inline-size;
+}
+#command {
+  container: command / inline-size;
+}
+.unit-counts {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  padding: 11px 0;
+}
+.unit-counts > * {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 0 12px;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: bold;
+  color: var(--muted);
+  padding: 1px 5px;
+  text-align: center;
+}
+.unit-counts button {
+  background: none;
+  border: none;
+  border-radius: 0;
+}
+.unit-counts > * + * {
+  border-left: 1px solid var(--line);
+}
+.unit-counts button:disabled {
+  opacity: 1;
+  cursor: default;
+}
+.unit-counts button:enabled {
+  color: var(--green);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.unit-counts button:enabled:hover {
+  background: var(--mint);
+}
+.unit-counts b {
+  font-size: 21px;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.unit-counts button:enabled b {
+  color: var(--green);
+}
+.unit-name,
+.pressure,
+.gauge {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 3px 6px;
+}
+.unit-name strong {
+  font-size: 18px;
+  overflow-wrap: anywhere;
+}
+.unit-name small,
+.gauge,
+.pressure {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.gauge,
+.pressure {
+  margin-top: 11px;
+}
+.gauge b,
+.pressure strong {
+  color: var(--ink);
+}
+.gauge i {
+  display: block;
+  flex-basis: 100%;
+  height: 7px;
+  background: linear-gradient(to right, var(--green) var(--level), var(--line) var(--level));
+}
+.gauge.unknown i {
+  background: var(--line);
+}
+@scope (:root:not([data-appearance="engineer"])) {
+  body[data-page='office'] .instruments {
+    display: none;
+  }
+  #command {
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    background: var(--panel);
+    margin-bottom: 16px;
+  }
+  .instruments {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    padding: 12px;
+  }
+  .instrument {
+    padding: 14px;
+    background: var(--mint);
+    border-radius: 12px;
+  }
+  .gauge i {
+    border-radius: 6px;
+  }
+  .linked .unit-name small {
+    color: var(--green);
+  }
+  .caution .pressure strong {
+    color: #aa4a0f;
+  }
+  :scope[data-theme='dark'] .caution .pressure strong {
+    color: #ffb781;
+  }
+  .unit-counts button:enabled {
+    border-radius: 5px;
+  }
+}
+@container command (max-width:810px) {
+  .unit-counts > * {
+    flex-direction: column;
+    gap: 3px;
+  }
+}
+@container command (max-width:570px) {
+  .unit-counts {
+    grid-template-columns: 1fr 0.95fr 1.38fr 1.24fr 0.85fr;
+  }
+  .unit-counts > * {
+    font-size: 10px;
+    line-height: 1.25;
+    padding-inline: 2px;
+    justify-content: space-between;
+  }
+  .unit-counts b {
+    font-size: 17px;
+  }
+  #flow .instrument {
+    padding: 9px;
+  }
+  #flow .instruments {
+    gap: 6px;
+  }
+}
+@container command (max-width:330px) {
+  .unit-counts {
+    grid-template-columns: repeat(6, 1fr);
+    row-gap: 10px;
+  }
+  .unit-counts > span {
+    grid-column: span 2;
+    grid-row: 1;
+  }
+  .unit-counts > button {
+    grid-column: span 3;
+    grid-row: 2;
+    min-height: 42px;
+    font-size: 12px;
+  }
+  .unit-counts > button:first-of-type {
+    border: 0;
+  }
+}
+.rail-nav svg {
+  width: 17px;
+  height: 17px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+@media (max-width: 430px) {
+  :root .app-shell .sidebar .rail-nav a {
+    gap: 4px;
+  }
+  .rail-nav svg {
+    width: 14px;
+    height: 14px;
+  }
+}
+@media (max-width: 360px) {
+  .rail-nav svg {
+    display: none;
+  }
+}
+.quick-intake h2 {
+  margin: 0 0 12px;
+  font-size: 16px;
+  letter-spacing: 0.04em;
+}
+#quick-form {
+  display: grid;
+  grid-template-columns: minmax(145px, 0.82fr) minmax(0, 1.1fr) minmax(0, 1.6fr);
+  gap: 6px 16px;
+  margin: 0;
+}
+#quick-form label {
+  color: var(--muted);
+}
+#quick-form label:not([for='quick-text']) {
+  grid-row: 1;
+}
+#quick-form :is(input, select) {
+  width: 100%;
+  max-width: 100%;
+  font-size: 13px;
+  height: 38px;
+}
+#quick-form :is(#quick-text, label[for='quick-text']) {
+  grid-column: 1/-1;
+}
+#quick-form label[for='quick-text'] {
+  margin-top: 6px;
+}
+#quick-text {
+  font-size: 14px;
+  line-height: 1.55;
+  min-height: 66px;
+  width: 100%;
+  resize: vertical;
+}
+#quick-form .primary-button {
+  grid-column: 3;
+  width: auto;
+  min-height: 42px;
+  justify-self: end;
+  margin: 5px 0 0;
+}
+#quick-form a {
+  grid-column: 1/3;
+  grid-row: 5;
+  color: var(--green);
+  font-size: 13px;
+  font-weight: bold;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  justify-self: start;
+}
+#quick-answer {
+  margin-top: 16px;
+  border-top: 1px dashed var(--line);
+  padding-top: 12px;
+}
+@container quick (max-width:555px) {
+  #quick-form {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 7px;
+  }
+  #quick-form #quick-path-label {
+    grid-column: 1/-1;
+    grid-row: 3;
+  }
+  #quick-form #quick-workspace {
+    grid-column: 1/-1;
+    grid-row: 4;
+  }
+  #quick-form a {
+    grid-row: 7;
+    grid-column: 1;
+  }
+  #quick-form .primary-button {
+    grid-column: 2;
+    font-size: 12px;
+    padding: 9px;
+    justify-self: stretch;
+  }
+}
+@container quick (max-width:325px) {
+  #quick-form {
+    display: flex;
+    align-items: stretch;
+    flex-direction: column;
+  }
+  #quick-form .primary-button {
+    align-self: stretch;
+  }
+}

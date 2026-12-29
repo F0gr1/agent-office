@@ -7,7 +7,9 @@ description: このAgentOfficeプロジェクトの依頼をOfficeの指揮官�
 
 対象はAgent Office自身と、利用者の共通ルールや明示指示で受付を指定した案件。ユーザーが別の進め方を指定しない限り、依頼・質問をOfficeへ渡す。グローバル設定や他プロジェクトの依頼は自動変更しない。
 
-`AGENT_OFFICE_WORKER=1` の場合はこの転送手順を実行しない。Office内の担当は割り当てを直接処理する。
+新規・継続とも、分担前に利用者の共通ルールで対象案件と受付先を判定する。動画案件を直接扱う指定がある場合、過去にOfficeで受けた動画案件の続きも自動転送しない。他案件に録画が添付されただけなら、その案件の受付先を維持する。
+
+Office経由の依頼は親の受付が一度だけ取り次ぎ、担当の分担は指揮官に任せる。`AGENT_OFFICE_WORKER=1` の担当と受付から委任された内部担当は再転送しない。
 
 ## 依頼を渡す
 
@@ -17,8 +19,9 @@ description: このAgentOfficeプロジェクトの依頼をOfficeの指揮官�
 
 ```sh
 OFFICE_ROOT=/absolute/path/to/AgentOffice
+WORKSPACE=/absolute/path/to/target-project
 node "$OFFICE_ROOT/scripts/office.mjs" \
-  --workspace "$OFFICE_ROOT" \
+  --workspace "$WORKSPACE" \
   --instruction-file /absolute/request.txt
 ```
 

@@ -106,6 +106,8 @@ test('letter asks for confirmation again on changes and ignores a double submit'
     if (!fields.has(key))
       fields.set(key, {
         value: '',
+        dataset: {},
+        setSelectionRange() {},
         add() {},
         focus() {},
         selectedOptions: [{ textContent: 'example' }],
@@ -130,18 +132,34 @@ test('letter asks for confirmation again on changes and ignores a double submit'
   await new Promise((resolve) => setImmediate(resolve));
   const submit = () => get('form').onsubmit({ preventDefault() {} });
   get('#project').value = 'a';
-  get('#kind').value = 'ordinary';
-  get('textarea').value = 'test';
+  get('input[name=kind]:checked').value = 'ordinary';
+  get('#template').onclick();
+  assert.equal(get('[type=submit]').disabled, true);
   await submit();
   assert.equal(sends.length, 0);
-  get('#kind').value = 'question';
+  get('#message').value = 'test';
+  get('form').oninput();
+  get('#template').onclick();
+  assert.equal(get('#message').value, 'test');
+  await submit();
+  assert.equal(get('#preview').hidden, false);
+  assert.equal(get('#body-preview').textContent, 'test');
+  assert.match(get('#address').textContent, /example.*作業を依頼/);
+  get('#back').onclick();
+  assert.equal(get('#message').value, 'test');
+  assert.equal(get('#preview').hidden, true);
   await submit();
   assert.equal(sends.length, 0);
+  get('input[name=kind]:checked').value = 'question';
+  await submit();
+  assert.equal(sends.length, 0);
+  assert.match(get('#address').textContent, /読み取り専用/);
   const first = submit();
   await submit();
   assert.equal(sends.length, 1);
   assert.equal(sends[0].kind, 'question');
   complete({ id: 'ok' });
   await first;
-  assert.equal(get('textarea').value, '');
+  assert.equal(get('#message').value, '');
+  assert.equal(get('#track').hidden, false);
 });

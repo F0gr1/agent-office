@@ -10,6 +10,27 @@ function subscribe(channel, callback) {
 
 contextBridge.exposeInMainWorld('pets', {
   onState: (callback) => subscribe('pets:state', callback),
+  onAppearance(callback) {
+    // A broadcast can arrive before the initial read resolves.
+    let waiting = true;
+    const off = subscribe('appearance:changed', (value) => {
+      waiting = false;
+      callback(value);
+    });
+    ipcRenderer
+      .invoke('appearance:read')
+      .then((value) => {
+        if (waiting) callback(value);
+      })
+      .catch(() => {
+        /* Keep the original office visible while the window loads. */
+      });
+    return () => {
+      waiting = false;
+      off();
+    };
+  },
+  setAppearance: (value) => ipcRenderer.invoke('appearance:set', value),
   onMove: (callback) => subscribe('pets:move', callback),
   capture(value) {
     if (typeof value === 'boolean') ipcRenderer.send('pets:capture', value);

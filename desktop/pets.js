@@ -29,6 +29,7 @@ function noticeKey({ id, kind, generation }) {
   return id + ':' + kind + (generation ? ':' + generation : '');
 }
 let recent;
+let engineer = false;
 document.getElementById('read').onclick = () => {
   if (!notice) return;
   dismissed.add(noticeKey(notice));
@@ -111,6 +112,39 @@ function portrait(id) {
   <ellipse class="paw" cx="34" cy="83" rx="7" ry="8"/><ellipse class="paw back" cx="74" cy="83" rx="7" ry="8"/>
   </g></svg>`;
 }
+// Original art in the same 100px frame as the Office residents. Only the SVG swaps.
+const terminalBot = `<svg class="terminal-bot" viewBox="0 0 100 100" aria-hidden="true" fill="none" stroke-linejoin="round" stroke-linecap="round">
+  <ellipse cx="50" cy="94" rx="35" ry="4" fill="#07131b" opacity=".38"/>
+  <g stroke="#08141b" stroke-width="2.5">
+    <g class="foot"><path d="M31 76h14v15H23v-5l5-5h3z" fill="#627788"/><path d="M25 88h18" stroke="#acbfca" stroke-width="2"/></g>
+    <g class="foot back"><path d="M69 76H55v15h22v-5l-5-5h-3z" fill="#627788"/><path d="M57 88h18" stroke="#acbfca" stroke-width="2"/></g>
+    <g class="float">
+      <path d="M26 54h48v22l-8 7H34l-8-7z" fill="#384953"/>
+      <path d="M33 61h34v15H33z" fill="#101921" stroke="#7f99a5" stroke-width="1.4"/>
+      <path d="m39 66 4 3-4 3m8 0h5m6-5v4m4-4v4" stroke="var(--accent)" stroke-width="2"/>
+      <g class="paw"><rect x="15" y="59" width="13" height="19" rx="5" fill="#8ba2ae"/><path d="M19 66h5" stroke="var(--accent)"/></g>
+      <g class="paw back"><rect x="72" y="59" width="13" height="19" rx="5" fill="#8ba2ae"/><path d="M76 66h5" stroke="var(--accent)"/></g>
+      <g class="head">
+        <path d="M34 22 29 10" stroke-width="5"/><path d="M34 22 29 10" stroke="#a4b4bc" stroke-width="2"/>
+        <circle cx="28" cy="9" r="4.5" fill="var(--lamp)"/>
+        <rect x="7" y="30" width="86" height="22" rx="6" fill="#516470"/>
+        <path d="M11 37v8m78-8v8" stroke="var(--accent)" stroke-width="3"/>
+        <path d="M16 25 24 17H76L84 25V54L76 62H24L16 54Z" fill="#869ea9"/>
+        <path d="M18 27 25 20H75l7 7" stroke="#e4efec" stroke-width="2"/>
+        <path d="M23 56h54l-4 4H27z" fill="#3c5262" stroke="none"/>
+        <path d="M41 18h18l-3 5H44Z" fill="var(--accent)" stroke-width="1"/>
+        <rect x="21" y="25" width="58" height="31" rx="9" fill="#0b1720" stroke="#283a41" stroke-width="3"/>
+        <path d="M26 37v-4q0-4 5-4h20" stroke="#36585d" stroke-width="1.5"/>
+        <g class="gaze" stroke="var(--accent)" stroke-width="4.4">
+          <path class="eyes" d="M38 36v7m24-7v7"/>
+          <path class="closed" d="M35 42h6m18 0h6" stroke-width="2"/>
+          <path d="M46 45q4 4 8 0" stroke-width="2"/>
+        </g>
+        <path d="M28 46h3m38 0h3" stroke="#ffab69" stroke-width="2"/>
+      </g>
+    </g>
+  </g>
+</svg>`;
 const residents = new Map();
 const lead = 'commander';
 const size = 100;
@@ -309,47 +343,81 @@ function status(p) {
   if (working() && run.agents?.[p.id]?.assigned) return '出番待ち';
   return '待機中';
 }
+let previousCounts;
+function renderCounts({ counts: c, memory: m, mode }) {
+  const signature = JSON.stringify([online, engineer, mode, c, m]);
+  if (signature === previousCounts) return;
+  previousCounts = signature;
+  counts.hidden = !online || !c;
+  if (counts.hidden) {
+    counts.textContent = '';
+    return;
+  }
+  const pairs = c.questions
+    ? [
+        ['あなたへ', c.questions.personal],
+        ['受付へ', c.questions.reception],
+      ]
+    : [['相談', c.waiting]];
+  const other = c.questions && c.waiting - c.questions.personal - c.questions.reception;
+  if (other > 0) pairs.push(['他の相談', other]);
+  pairs.push(['進行中', c.active], ['成果', c.results]);
+  const warning = c.storagePending ? '容量不足で保存待ち · 空きを確保してください' : '';
+  const memory = m
+    ? 'Mac 約 ' +
+      m.used.toFixed(1) +
+      ' / ' +
+      m.total.toFixed(1) +
+      ' GiB' +
+      (m.office == null ? '' : '   ·   Office ' + m.office + ' MiB')
+    : '';
+  counts.title = warning
+    ? 'Officeを開いたまま空き容量を確保すると、自動で保存を再試行します。'
+    : '履歴と質問を開く';
+  if (m)
+    counts.title +=
+      '\nMac は総量から空きを引いた目安（キャッシュ含む）。メモリ圧迫度とは異なります。\nOffice は Electron プロセスの常駐量の合計。共有分は重複し、別プロセスの Codex などは含みません。';
+  if (!engineer) {
+    counts.textContent = [warning, pairs.map((pair) => pair.join(' ')).join(' · '), memory]
+      .filter(Boolean)
+      .join('\n');
+    return;
+  }
+  const heading = document.createElement('span');
+  heading.className = 'desk-heading';
+  heading.textContent =
+    mode === 'counts' ? 'AGENT OFFICE  /  件数のみ' : 'AGENT OFFICE  /  作業状況';
+  const summary = document.createElement('span');
+  summary.className = 'desk-summary';
+  for (const [name, value] of pairs) {
+    const stat = document.createElement('span');
+    const number = document.createElement('b');
+    number.textContent = String(value).padStart(2, '0');
+    stat.append(name, number);
+    if (value > 0 && name === 'あなたへ') stat.className = 'personal';
+    summary.append(stat);
+  }
+  counts.replaceChildren(heading, summary);
+  if (warning) {
+    const alert = document.createElement('strong');
+    alert.textContent = warning;
+    counts.prepend(alert);
+  }
+  if (m) {
+    const meter = document.createElement('span');
+    meter.className = 'desk-memory';
+    meter.textContent = memory;
+    if (m.total > 0) meter.style.setProperty('--usage', clamp((100 * m.used) / m.total, 100) + '%');
+    counts.append(meter);
+  }
+}
 function alerts(data) {
   recent = data;
   timesReview.hidden = !online || !data.counts?.times;
   if (!timesReview.hidden) timesReview.textContent = 'Slack投稿の確認　' + data.counts.times + '件';
-  counts.hidden = !online || !data.counts;
   ideas.hidden = !online || !data.counts?.proposals;
   if (!ideas.hidden) ideas.textContent = 'モカの提案　' + data.counts.proposals + '件';
-  counts.title = '履歴と質問を開く';
-  if (!counts.hidden) {
-    const c = data.counts;
-    counts.textContent =
-      (c.questions
-        ? 'あなたへ ' +
-          c.questions.personal +
-          ' · 受付へ ' +
-          c.questions.reception +
-          (c.waiting > c.questions.personal + c.questions.reception
-            ? ' · 他の相談 ' + (c.waiting - c.questions.personal - c.questions.reception)
-            : '')
-        : '相談 ' + c.waiting) +
-      ' · 進行中 ' +
-      c.active +
-      ' · 成果 ' +
-      c.results;
-    if (c.storagePending) {
-      counts.textContent = '容量不足で保存待ち · 空きを確保してください\n' + counts.textContent;
-      counts.title = 'Officeを開いたまま空き容量を確保すると、自動で保存を再試行します。';
-    }
-    const m = data.memory;
-    if (m) {
-      counts.textContent +=
-        '\nMac 約 ' +
-        m.used.toFixed(1) +
-        ' / ' +
-        m.total.toFixed(1) +
-        ' GiB' +
-        (m.office == null ? '' : '   ·   Office ' + m.office + ' MiB');
-      counts.title +=
-        '\nMac は総量から空きを引いた目安（キャッシュ含む）。メモリ圧迫度とは異なります。\nOffice は Electron プロセスの常駐量の合計。共有分は重複し、別プロセスの Codex などは含みません。';
-    }
-  }
+  renderCounts(data);
   const live = data.items?.find((i) => i.status === 'running');
   ongoing.hidden = !online || !live || data.mode !== 'work';
   if (!ongoing.hidden) {
@@ -477,6 +545,10 @@ menu.onclick = (e) => {
       p.perched = false;
     }
     layout();
+  } else if (action === 'appearance') {
+    bridge
+      .setAppearance(engineer ? 'office' : 'engineer')
+      .catch(() => say(lead, '表示設定を保存できませんでした。'));
   } else if (action === 'hide') bridge.hide();
   else if (action !== 'close')
     bridge.open(action === 'work' && exploring ? 'expedition' : action, target?.id);
@@ -485,8 +557,11 @@ menu.onclick = (e) => {
 function create(id) {
   const el = document.createElement('button');
   el.className = 'pet';
+  el.setAttribute('data-role', id);
   el.innerHTML =
-    portrait(id) + '<span class="nameplate"><b></b><span></span><small></small></span>';
+    portrait(id) +
+    terminalBot +
+    '<span class="nameplate"><b></b><span></span><small></small></span>';
   if (id === lead) {
     const mail = document.createElement('span');
     mail.className = 'mail';
@@ -880,5 +955,15 @@ document.addEventListener('visibilitychange', () => {
   hit();
 });
 setInterval(idle, 16000);
+bridge.onAppearance((value) => {
+  engineer = value === 'engineer';
+  document.documentElement.dataset.appearance = engineer ? 'engineer' : 'office';
+  menu.querySelector('[data-action=appearance]').textContent = engineer
+    ? 'オフィス表示に戻す'
+    : 'エンジニア表示にする';
+  if (recent) renderCounts(recent);
+  // Only paint has changed. Keep positions, drag, pending clicks and read state intact.
+  hit();
+});
 bridge.onMove(move);
 bridge.onState(update);

@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none';script-src 'self';img-src data:;style-src 'self' 'unsafe-inline';base-uri 'none';form-action 'none'"
+      content="default-src 'none';script-src 'self';img-src data:; media-src blob:;style-src 'self' 'unsafe-inline';base-uri 'none';form-action 'none'"
     />
     <title>モカへの手紙</title>
     <style>
@@ -18,9 +18,9 @@
         font: 14px system-ui;
       }
       form {
-        padding: 17px 21px;
+        padding: 16px 22px;
         display: grid;
-        gap: 12px;
+        gap: 14px;
       }
       header,
       footer,
@@ -33,7 +33,7 @@
         font-weight: 750;
         font-size: 18px;
       }
-      header span {
+      header .commander {
         margin-left: auto;
         font-size: 11px;
         color: #6a6256;
@@ -106,12 +106,13 @@
       }
       nav {
         display: flex;
+        flex-wrap: wrap;
         gap: 6px;
         padding: 12px 16px;
         border-bottom: 1px solid #e3d6c0;
       }
       nav button {
-        padding: 7px 12px;
+        padding: 7px 9px;
         font-size: 13px;
       }
       nav button[aria-current='true'],
@@ -233,7 +234,6 @@
       }
       #confirmation {
         overflow: auto;
-        max-height: 135px;
         padding: 10px;
         border-left: 3px solid #22614e;
         background: white;
@@ -252,6 +252,140 @@
       }
       form {
         overflow: auto;
+        flex: 1;
+        grid-template-rows: auto minmax(300px, 1fr) auto auto;
+      }
+      #fields,
+      #preview {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        min-width: 0;
+      }
+      #project {
+        width: 100%;
+        font-weight: 500;
+        margin-top: 5px;
+      }
+      #choices {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 9px;
+        border: 0;
+        margin: 0;
+        padding: 0;
+        min-width: 0;
+      }
+      #choices label {
+        display: grid;
+        grid-template-columns: 18px 1fr;
+        column-gap: 6px;
+        align-items: center;
+        border-radius: 12px;
+        background: #fffefa;
+        border: 1px solid #d7c6ad;
+        padding: 11px 10px;
+        cursor: pointer;
+      }
+      #choices input {
+        margin: 0;
+        accent-color: #22614e;
+        width: 16px;
+        height: 16px;
+      }
+      #choices label:has(:checked) {
+        background: #e7f3e9;
+        border-color: #39775c;
+        box-shadow: inset 0 0 0 1px #39775c;
+        color: #194d3a;
+      }
+      #choices small {
+        font-size: 12px;
+        font-weight: 450;
+        grid-column: 2;
+        margin-top: 3px;
+      }
+      #message-label,
+      #preview {
+        flex: 1;
+      }
+      #message-label {
+        display: flex;
+        flex-direction: column;
+        min-height: 128px;
+      }
+      #message-label textarea {
+        flex: 1;
+        height: auto;
+        padding: 12px;
+        font-size: 15px;
+      }
+      .tools {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+      #template,
+      #retry {
+        padding: 4px 8px;
+        font-size: 12px;
+        color: #245e49;
+      }
+      #meter {
+        font-size: 12px;
+        color: #665c4e;
+      }
+      #preview {
+        overflow: auto;
+        min-height: 160px;
+        gap: 9px;
+      }
+      #preview h2 {
+        font-size: 16px;
+        margin: 0;
+      }
+      #address {
+        white-space: pre-wrap;
+        color: #22553e;
+        font-weight: 700;
+      }
+      #body-preview {
+        margin: 0;
+        padding: 14px;
+        border-radius: 10px;
+        border: 1px solid #e3d6c0;
+        background: #fffefa;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        line-height: 1.7;
+      }
+      #new-feedback {
+        display: flex;
+        gap: 5px;
+        align-items: center;
+      }
+      #new-feedback output {
+        flex: 1;
+        min-height: 0;
+      }
+      #new-feedback [data-error='true'] {
+        color: #953b27;
+      }
+      @media (max-height: 590px) {
+        form {
+          grid-template-rows: auto auto auto auto;
+        }
+        #message-label textarea {
+          min-height: 115px;
+        }
+      }
+      @media (max-width: 410px) {
+        #choices {
+          grid-template-columns: 1fr;
+        }
+        form {
+          grid-template-rows: auto auto auto auto;
+        }
       }
       @media (max-height: 490px) {
         #desk {
@@ -284,24 +418,54 @@
       #lookup button {
         padding: 6px 10px;
       }
-      #report .record-label {
-        display: block;
-        font-size: 12px;
-        color: #27634b;
-        margin: 12px 0 4px;
-        font-weight: 700;
-      }
       #report .record-heading {
         font-size: 16px;
         color: #21523d;
       }
-      #report .record {
-        border-left: 3px solid #88b49d;
-        padding: 0 10px;
-        margin-bottom: 16px;
+      #report .record-stamp {
+        display: block;
+        margin: 10px 0;
+        font-size: 11px;
+        color: var(--muted, #665d53);
       }
-      #report .record .office-md {
-        margin-bottom: 8px;
+      #desk:has(#confirmation:not([hidden])) :is(#report, #filters, #picker, #compose .row) {
+        display: none;
+      }
+      #compose:has(#confirmation:not([hidden])) {
+        max-height: none;
+        flex: 1;
+        display: flex;
+        min-height: 0;
+      }
+      #confirmation {
+        flex: 1;
+        padding: 15px;
+        font-size: 14px;
+        line-height: 1.65;
+        overflow-wrap: anywhere;
+      }
+      #confirmation :is(h2, h3, p) {
+        margin: 0 0 10px;
+      }
+      #confirmation h2 {
+        font-size: 18px;
+      }
+      #confirmation h3 {
+        font-size: 13px;
+        color: var(--green, #22614e);
+      }
+      #confirmation summary {
+        cursor: pointer;
+      }
+      #confirmation .review-question {
+        border-top: 1px solid var(--line, #ddd2c2);
+        padding-top: 12px;
+      }
+      #confirmation .review-text {
+        padding: 12px;
+        border-radius: 8px;
+        font-size: 15px;
+        background: color-mix(in srgb, var(--green, #22614e) 10%, transparent);
       }
       #report .question-body .office-md {
         font-size: 17px;
@@ -313,6 +477,28 @@
       #report .question-body .md-source {
         font-weight: 400;
       }
+      #desk #report article.needs-reply {
+        border: 1px solid var(--amber, #ad580e);
+        border-left-width: 4px;
+        background: color-mix(in srgb, #ffaf52 8%, var(--panel, #fffefa));
+      }
+      #desk #filters button.needs-reply,
+      .reply-flag {
+        color: #35200c;
+        background: #ffbf73;
+        border-color: #cb7921;
+        font-weight: 750;
+      }
+      #desk #filters button.needs-reply[aria-pressed='true'] {
+        box-shadow: inset 0 0 0 2px #733a0b;
+      }
+      .reply-flag {
+        display: inline-block;
+        padding: 2px 6px;
+        margin-right: 8px;
+        border-radius: 5px;
+        font-size: 12px;
+      }
     </style>
     <link rel="stylesheet" href="markdown.css" />
     <script defer src="markdown.bundle.js"></script>
@@ -321,32 +507,69 @@
   </head>
   <body>
     <nav aria-label="モカへの手紙">
-      <button id="new">新規</button><button id="history">作業と成果</button
-      ><button id="records">履歴</button><button id="ideas">提案</button>
+      <button id="new">新規</button><button id="history">質問・成果</button
+      ><button id="records">チャット</button><button id="ideas">提案</button>
+      <button id="show-flow" title="Officeで稼働状況と仕事の流れを開く">稼働状況 ↗</button>
       <button id="refresh">更新</button>
     </nav>
-    <form>
-      <header>🐻 モカに伝える<span>指揮官 · GPT-6.3 Astra</span></header>
-      <div class="row">
-        <select id="project" aria-label="対象プロジェクト" required>
-          <option value="">案件を選択</option>
-        </select>
-        <select id="kind" aria-label="種類">
-          <option value="ordinary">依頼</option>
-          <option value="question">質問</option>
-        </select>
+    <div class="letter-appearance">
+      <span>表示スタイル</span>
+      <div class="appearance-switch" role="group" aria-label="表示スタイル">
+        <button type="button" data-appearance-choice="office" aria-pressed="true">オフィス</button>
+        <button type="button" data-appearance-choice="engineer" aria-pressed="false">
+          エンジニア
+        </button>
       </div>
-      <label
-        >内容<textarea
-          maxlength="20000"
-          required
-          placeholder="例　検索画面の使いにくい点を3つ調べて、改善案を出して"
-        ></textarea>
-      </label>
-      <output aria-live="polite"></output>
+    </div>
+    <p id="appearance-feedback" role="status" hidden>表示設定を保存できませんでした。</p>
+    <form>
+      <header>
+        <span class="office-only">🐻 モカに伝える</span
+        ><span class="engineer-only">❯_　指示を入力</span
+        ><span class="commander">指揮官 · 自動で担当を選択</span>
+      </header>
+      <div id="fields">
+        <label
+          >対象の案件
+          <select id="project" required disabled>
+            <option value="">案件を選択</option>
+          </select>
+        </label>
+        <fieldset id="choices" aria-label="依頼の種類">
+          <label
+            ><input type="radio" name="kind" value="ordinary" checked />作業を依頼<small
+              >調査・実装・修正など</small
+            ></label
+          >
+          <label
+            ><input type="radio" name="kind" value="question" />質問だけ<small
+              >読み取り専用で回答</small
+            ></label
+          >
+        </fieldset>
+        <label id="message-label"
+          ><span id="message-title">依頼内容</span>
+          <textarea id="message" maxlength="20000" required aria-describedby="meter"></textarea>
+        </label>
+        <div class="tools">
+          <button type="button" id="template">ひな形を使う</button>
+          <span id="meter">0 / 20,000 字</span>
+        </div>
+      </div>
+      <section id="preview" hidden aria-labelledby="preview-title" tabindex="-1">
+        <h2 id="preview-title">送信内容の確認</h2>
+        <div id="address"></div>
+        <p id="body-preview"></p>
+      </section>
+      <div id="new-feedback">
+        <output aria-live="polite"></output>
+        <button type="button" id="retry" hidden>再読み込み</button>
+      </div>
       <footer>
-        <button type="button" id="close">閉じる</button
-        ><button type="submit" disabled>内容を確認</button>
+        <button type="button" id="close">閉じる</button>
+        <button type="button" id="back" hidden>編集に戻る</button>
+        <button type="button" id="track" hidden>進捗を見る</button>
+        <button type="submit" disabled>内容を確認</button>
       </footer>
     </form>
     <main id="desk" hidden>
@@ -384,6 +607,7 @@
       <div id="feedback" role="status"></div>
       <footer>
         <button id="dismiss">閉じる</button>
+        <button id="reply" class="primary" aria-controls="compose" hidden>回答を書く</button>
         <button id="change" hidden>編集に戻る</button>
         <button id="confirm" class="primary" disabled>内容を確認</button>
         <button id="deliver" class="primary" hidden>確認して送信</button>

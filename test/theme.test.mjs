@@ -7,15 +7,14 @@ const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
 const html = read('../public/index.html');
 const init = read('../public/theme-init.js');
 
-function initializeTheme(savedValue, storageAvailable = true) {
+function initializeTheme(savedValue, storageAvailable = true, extra = {}) {
   const root = { dataset: {} };
   const meta = { content: '#f7f5ed' };
   runInNewContext(init, {
     localStorage: {
       getItem(key) {
-        assert.equal(key, 'agent-office-theme');
         if (!storageAvailable) throw new Error('Storage unavailable');
-        return savedValue;
+        return key === 'agent-office-theme' ? savedValue : (extra[key] ?? null);
       },
     },
     document: {
@@ -45,6 +44,21 @@ test('unavailable storage does not block initial rendering', () => {
   const { root, meta } = initializeTheme(null, false);
   assert.equal(root.dataset.theme, undefined);
   assert.equal(meta.content, '#f7f5ed');
+});
+
+test('the engineer view starts dark and remembers its own light setting', () => {
+  const saved = { 'agent-office-appearance': 'engineer' };
+  const a = initializeTheme('light', true, saved);
+  assert.equal(a.root.dataset.appearance, 'engineer');
+  assert.equal(a.root.dataset.theme, 'dark');
+  assert.equal(a.meta.content, '#060e11');
+  const b = initializeTheme('dark', true, { ...saved, 'agent-office-engineer-theme': 'light' });
+  assert.equal(b.root.dataset.theme, undefined);
+  assert.equal(b.meta.content, '#edf2f4');
+  assert.equal(
+    initializeTheme('light', true, { 'agent-office-appearance': 'bad' }).root.dataset.appearance,
+    'office',
+  );
 });
 
 test('theme initializer is same-origin and allowed by the served CSP', () => {

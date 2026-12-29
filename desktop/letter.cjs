@@ -14,7 +14,7 @@ function letterBody(projects, input) {
     throw Error('依頼内容を確認してください。');
   return { kind, projectId: project.id, workspace: project.path, instruction: instruction.trim() };
 }
-function createLetter({ origin, root, displayId, isQuitting }) {
+function createLetter({ origin, root, displayId, isQuitting, showFlow, registerAppearance }) {
   const { BrowserWindow, screen, ipcMain, app } = require('electron');
   const file = path.join(__dirname, 'letter.html');
   const url = pathToFileURL(file).href;
@@ -31,6 +31,11 @@ function createLetter({ origin, root, displayId, isQuitting }) {
       event.senderFrame.url === url
     );
   }
+  ipcMain.handle('letter:flow', (event) => {
+    if (!trusted(event) || !panel.isVisible()) throw Error('手紙を開いてください。');
+    panel.hide();
+    showFlow();
+  });
   ipcMain.handle('letter:projects', async (event) => {
     if (!trusted(event)) throw Error('受付画面から操作してください');
     const response = await fetch(origin + '/api/projects', {
@@ -149,6 +154,7 @@ function createLetter({ origin, root, displayId, isQuitting }) {
           preload: path.join(__dirname, 'letter-preload.cjs'),
         },
       });
+      registerAppearance(panel.webContents, (target) => target === url);
       panel.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
       for (const evt of ['will-navigate', 'will-frame-navigate', 'will-redirect'])
         panel.webContents.on(evt, (e) => e.preventDefault());

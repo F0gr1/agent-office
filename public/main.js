@@ -1,12 +1,14 @@
+import { mountAppearance } from './appearance.js';
 import { mountTimes } from './times.js';
+import { decisionPanel } from './decision.js';
 import { markdown } from './markdown.js';
 import {
   progress,
+  decisionContext,
   isFindings,
   questionText,
   revisionReport,
   implementationProgress,
-  stopDetails,
 } from '../lib/progress.mjs';
 import { deskTarget } from '../lib/desk-target.mjs';
 import { petNavigation } from './pet-navigation.js';
@@ -15,6 +17,9 @@ import { mountHandoffs } from './handoffs.js';
 import { mountExpedition } from './expedition.js';
 import { mountSuggestions } from './suggestions.js';
 import { mountMachines } from './machines.js';
+import { mountFlow } from './flow.js';
+import { mountProjectBoard } from './project-board.js';
+import { neuron } from './crew.js';
 import { speechFor } from './speech.js';
 import { escalationView } from './escalation.js';
 import { workflowView, resultEntries } from './workflow.js';
@@ -105,18 +110,39 @@ try {
 } catch {
   /* Private storage may be unavailable. */
 }
+const colors = {
+  office: { light: '#f7f5ed', dark: '#171e1a' },
+  engineer: { light: '#edf2f4', dark: '#060e11' },
+};
+const themeKey = (mode) =>
+  mode === 'engineer' ? 'agent-office-engineer-theme' : 'agent-office-theme';
+const themes = { office: 'light', engineer: 'dark' };
+for (const mode of Object.keys(themes)) {
+  try {
+    const saved = localStorage.getItem(themeKey(mode));
+    if (['light', 'dark'].includes(saved)) themes[mode] = saved;
+  } catch {
+    /* Use the session default. */
+  }
+}
 function updateThemeToggle() {
   const dark = document.documentElement.dataset.theme === 'dark';
   ui.themeToggle.setAttribute('aria-pressed', String(dark));
   ui.themeToggle.textContent = dark ? '☾ ダークモード: オン' : '☾ ダークモード: オフ';
-  document.querySelector('meta[name="theme-color"]').content = dark ? '#171e1a' : '#f7f5ed';
+  const { appearance, theme } = document.documentElement.dataset;
+  document.querySelector('meta[name="theme-color"]').content = colors[appearance][theme];
 }
-updateThemeToggle();
+mountAppearance((mode) => {
+  document.documentElement.dataset.theme = themes[mode];
+  updateThemeToggle();
+});
 ui.themeToggle.addEventListener('click', () => {
   const dark = document.documentElement.dataset.theme !== 'dark';
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  const { appearance, theme } = document.documentElement.dataset;
+  themes[appearance] = theme;
   try {
-    localStorage.setItem('agent-office-theme', dark ? 'dark' : 'light');
+    localStorage.setItem(themeKey(appearance), theme);
   } catch {
     /* The toggle still works this session. */
   }
@@ -418,6 +444,8 @@ async function loadProjects() {
       new Option('別のフォルダを指定', '__custom'),
     ];
     ui.project.replaceChildren(...options);
+    board.setProjects(projects);
+    flow.update();
     machines.setProjects(projects);
     ui.project.value = options.some((option) => option.value === selectedId && !option.disabled)
       ? selectedId
@@ -497,7 +525,7 @@ function renderFloorStatus() {
     ui.floorLiveStatus.textContent =
       isFindings(run) || revisionReport(run)
         ? 'モカからの報告 · 返信不要'
-        : progress(run) + ' · 相談を開いて詳細を確認してください。';
+        : progress(run) + ' · 「確認事項」で詳細を確認できます。';
   else if (run)
     ui.floorLiveStatus.textContent = `選択中の依頼：${statusText(run.status)}。作業中の担当はいません。`;
   else ui.floorLiveStatus.textContent = '依頼を待っています。作業中の担当はいません。';
@@ -588,7 +616,7 @@ function renderRooms() {
     button.querySelector('.status-label').textContent = statusText(status);
     const avatar = button.querySelector('.room-avatar');
     if (avatar.dataset.species !== info.species) {
-      avatar.innerHTML = avatars[info.species] || avatars.momo;
+      avatar.innerHTML = (avatars[info.species] || avatars.momo) + neuron;
       avatar.dataset.species = info.species;
     }
   });
@@ -756,7 +784,7 @@ function renderResults() {
         body.append(list);
       }
       if (task.id && !String(task.id).startsWith('legacy-')) {
-        const talk = text('button', 'この呼び出しのトークを見る', 'text-button');
+        const talk = text('button', 'この呼び出しのチャットを見る', 'text-button');
         talk.type = 'button';
         talk.addEventListener('click', () => experience?.selectTalkTask(task.id));
         body.append(talk);
@@ -870,7 +898,7 @@ function renderDetail() {
         ),
       );
       for (const [label, fn] of [
-        ['トークへ', () => experience?.selectTalkTask(task.id)],
+        ['チャットへ', () => experience?.selectTalkTask(task.id)],
         ['成果へ', () => experience?.selectResultsTask(task.id)],
       ]) {
         const button = text('button', label, 'text-button');
@@ -989,7 +1017,7 @@ function renderDetail() {
     fragment.append(context);
     const links = text('div', null, 'detail-view-actions');
     for (const [label, callback] of [
-      ['この担当のトークを見る', () => experience?.selectTalk(selectedRoleId)],
+      ['この担当のチャットを見る', () => experience?.selectTalk(selectedRoleId)],
       ['この担当の結果を見る', () => experience?.selectResults(selectedRoleId)],
     ]) {
       const button = text('button', label, 'secondary-button');
@@ -1031,6 +1059,7 @@ function renderConsultation() {
   if (host.hidden) return;
   const signature = JSON.stringify([
     run?.id,
+    run?.updatedAt,
     run?.escalation,
     answered,
     run?.status,
@@ -1044,7 +1073,7 @@ function renderConsultation() {
   const findings = isFindings(run);
   const reception = progress(run) === '受付への確認依頼';
   content.append(
-    text('p', findings || revision ? '指揮官からの報告' : '指揮官への相談', 'eyebrow small'),
+    text('p', findings || revision ? '指揮官からの報告' : '確認事項', 'eyebrow small'),
   );
   content.append(
     text(
@@ -1060,23 +1089,29 @@ function renderConsultation() {
             : '指揮官への相談記録',
     ),
   );
+  const context = decisionContext(run);
+  const active = !answered && ['failed', 'needs_attention'].includes(run.status);
+  if (context.subject)
+    content.append(
+      text(
+        'p',
+        context.subject + ' ・ ' + (run.kind === 'question' ? '質問（読み取り専用）' : '作業依頼'),
+        'run-meta',
+      ),
+    );
   const input = text('section', null, 'consultation-input');
-  const originalInput = run.rootInstruction || run.instruction || '';
-  input.append(
-    text('h3', '対象の依頼'),
-    originalInput.length > 260
-      ? text('p', originalInput.slice(0, 260) + '…')
-      : markdown(originalInput),
-  );
-  if (originalInput.length > 260) {
-    const full = text('details');
-    full.append(text('summary', '元の入力をすべて読む'), markdown(originalInput));
-    input.append(full);
+  if (!active) {
+    input.append(text('h3', '対象の依頼'), markdown(context.request));
+    if (run.userAdditions?.length)
+      input.append(text('h4', '今回の追加指示'), markdown(run.userAdditions.at(-1)));
   }
-  if (run.userAdditions?.length)
-    input.append(text('h4', '今回の追加指示'), markdown(run.userAdditions.at(-1)));
-  if (run.requestContext?.done)
-    input.append(text('h4', '元の完了条件'), text('p', run.requestContext.done));
+  for (const [label, body] of [
+    ['目標', run.requestContext?.outcome],
+    ['作業範囲', run.requestContext?.scope],
+    ['元の完了条件', run.requestContext?.done],
+  ])
+    if (body) input.append(text('h4', label), text('p', body));
+  input.hidden = !input.childElementCount;
   const question = { ...run.escalation?.result?.consultation, question: questionText(run) };
   if (revision) {
     content.append(text('h2', revision.summary));
@@ -1088,31 +1123,57 @@ function renderConsultation() {
   }
   if (!answered && findings)
     content.append(text('p', run.escalation.result.issues.join('\n'), 'consultation-reason'));
-  if (!answered && view?.waiting && question?.question) {
-    content.append(
-      text(
-        'h2',
-        reception
-          ? '受付のCodexが確認すること · 本人の返信は不要です'
-          : 'あなたに回答してほしいこと',
-      ),
-      markdown(question.question),
-    );
-    if (question.rationale) content.append(text('p', '確認が必要な理由　' + question.rationale));
-    if (question.recommendation)
-      content.append(
-        text(
-          'p',
-          (reception ? '確認方法の提案　' : '回答例（編集できます）　') + question.recommendation,
-        ),
+  const asking = active && view?.waiting && question.question;
+  const actions = text('div', '', 'question-actions');
+  const shortReason =
+    asking &&
+    context.reason &&
+    context.reason.length <= 200 &&
+    context.reason !== question.question &&
+    context.reason !== question.recommendation;
+  if (asking) {
+    const prompt = text('div', '', 'question-body');
+    prompt.append(markdown(question.question));
+    content.append(prompt);
+    if (reception) content.append(text('p', '受付のCodexが確認します。本人の返信は不要です。'));
+    if (shortReason) content.append(text('strong', '確認が必要な理由'), markdown(context.reason));
+    if (question.recommendation) {
+      const example = text('div', '', 'answer-example');
+      example.append(
+        text('strong', reception ? '確認方法の提案' : '回答例（編集できます）'),
+        markdown(question.recommendation),
       );
+      content.append(example);
+    }
+    content.append(actions);
   }
+  if (active) {
+    const shown = [
+      question.question,
+      question.recommendation,
+      shortReason ? context.reason : '',
+      revision?.summary,
+      ...(revision?.issues || (findings ? run.escalation.result.issues : [])),
+    ];
+    if (!revision && !findings && !question.question) shown.push(context.reason);
+    const panel = decisionPanel(context, {
+      shown,
+      rationale: question.rationale,
+      addition: run.userAdditions?.at(-1),
+    });
+    if (asking && panel.childElementCount) {
+      const more = text('details', '', 'question-context');
+      more.append(text('summary', '元の依頼・判断の根拠'), panel);
+      content.append(more);
+    } else if (panel.childElementCount) content.append(panel);
+  }
+  if (!asking) content.append(actions);
   content.append(input);
   const source = run.escalation?.sourceRole || run.stage;
   if (!revision && !findings && !answered && !question.question && (legacy || view?.waiting)) {
-    input.before(
+    (content.querySelector('.decision-panel') || input).before(
       text('h2', '停止した理由 · 質問は届いていません'),
-      text('p', stopDetails(run) || '停止理由の記録がありません。', 'consultation-reason'),
+      text('p', context.reason || '停止理由の記録がありません。', 'consultation-reason'),
     );
   }
   if (!revision) {
@@ -1164,28 +1225,33 @@ function renderConsultation() {
     content.append(
       text('p', '送信すると元の依頼と成果を引き継いだ新しい実行が始まります。', 'followup-note'),
     );
+  const chat = text('button', 'この依頼のチャットを見る', 'followup-close');
+  chat.type = 'button';
+  chat.onclick = () => experience.selectTalk('all');
+  content.append(chat);
   const show = text('button', 'モカの詳細を見る', 'followup-close');
   show.type = 'button';
   show.addEventListener('click', () => {
     selectedRoleId = 'commander';
     render();
+    experience.navigate('work');
     ui.detail.scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
   content.append(show);
-  if (!answered && view?.waiting && question.question && question?.recommendation && !reception) {
+  if (asking && question.recommendation && !reception) {
     const q = question;
     const fill = text('button', 'おすすめを回答欄に入れる', 'followup-button');
     fill.type = 'button';
     fill.disabled = !canContinue(run);
     fill.onclick = () => {
       if (selectedRun()?.id !== run.id || !canContinue(run)) return;
-      $('open-followup').click();
+      openFollowup(true);
       const field = $('followup-instruction');
       if (!field.value.trim()) field.value = q.recommendation;
       field.dispatchEvent(new Event('input', { bubbles: true }));
       field.focus();
     };
-    input.before(fill);
+    actions.append(fill);
   }
   if (!answered && (revision || legacy || view?.waiting)) {
     const follow = text(
@@ -1206,8 +1272,9 @@ function renderConsultation() {
     follow.type = 'button';
     follow.disabled = !canContinue(run);
     follow.addEventListener('click', () => {
-      $('open-followup').click();
-      $('followup-form').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      if (selectedRun()?.id !== run.id || !canContinue(run)) return;
+      openFollowup(Boolean(asking));
+      if (!asking) $('followup-form').scrollIntoView({ block: 'start' });
       const field = $('followup-instruction');
       if (revision?.repair && !field.value.trim()) {
         field.value = '前回の未解決の指摘を元の依頼範囲で修正し、再検証してください。';
@@ -1215,7 +1282,7 @@ function renderConsultation() {
       }
       field.focus();
     });
-    input.before(follow);
+    actions.append(follow);
   }
   host.replaceChildren(content);
 }
@@ -1334,11 +1401,7 @@ function renderWorkflow() {
     text('p', 'レビューで修正が必要 → 実装・修正へ ↩　／　権限・情報不足 → あなたの対応待ち'),
   );
   if (run?.escalation) {
-    const button = text(
-      'button',
-      escalationView(run)?.title || '社長室の相談を見る',
-      'followup-close',
-    );
+    const button = text('button', escalationView(run)?.title || '確認事項を見る', 'followup-close');
     button.type = 'button';
     button.addEventListener('click', () => {
       experience?.navigate('consultation');
@@ -1408,9 +1471,10 @@ function renderHistory() {
       showingCurrentTeam = false;
       selectedRunId = run.id;
       render();
-      document
-        .querySelector('.office-section')
-        .scrollIntoView({ behavior: 'smooth', block: 'start' });
+      const target = { talk: '#talk', handoffs: '.handoffs-panel', office: '.office-section' }[
+        document.body.dataset.page
+      ];
+      if (target) document.querySelector(target).scrollIntoView({ block: 'start' });
     });
     fragment.append(button);
   });
@@ -1586,6 +1650,11 @@ function renderActivity() {
   const signature = JSON.stringify([run?.id, run?.instruction, events]);
   if (rendered.activity === signature) return;
   rendered.activity = signature;
+  const recent = $('console-events');
+  recent.replaceChildren();
+  $('console-project').parentElement.hidden = !events.length;
+  $('console-project').textContent = run ? runProjectLabel(run) : '';
+  $('console-run').textContent = run ? '#' + run.id.slice(0, 8) : '';
   ui.activityRunLabel.textContent = run
     ? clean(run.instruction) || '無題の依頼'
     : 'まだ記録はありません';
@@ -1600,16 +1669,20 @@ function renderActivity() {
     return;
   }
   const fragment = document.createDocumentFragment();
-  events.forEach((event) => {
+  events.forEach((event, index) => {
+    const time = displayDate(event.at);
+    const agent = event.role && roleOrder.includes(event.role) ? role(event.role).name : 'チーム';
+    const message = clean(event.message) || event.type || '更新';
+    if (index < 3) {
+      const line = text('li', '');
+      line.append(text('time', time), text('b', agent), text('span', message));
+      recent.append(line);
+    }
     const item = text('li', '');
     item.append(
-      text('span', displayDate(event.at), 'event-time'),
-      text(
-        'span',
-        event.role && roleOrder.includes(event.role) ? role(event.role).name : 'チーム',
-        'event-agent',
-      ),
-      text('span', clean(event.message) || event.type || '更新', 'event-message'),
+      text('span', time, 'event-time'),
+      text('span', agent, 'event-agent'),
+      text('span', message, 'event-message'),
     );
     fragment.append(item);
   });
@@ -1629,6 +1702,8 @@ function renderReviews() {
 
 function render() {
   renderReviews();
+  flow.update();
+  board.update();
   const warning = $('storage-warning');
   const message = state.storageError?.message || '';
   if (warning.textContent !== message) warning.textContent = message;
@@ -2229,6 +2304,7 @@ function renderFollowup() {
   const run = selectedRun();
   const supported = state.capabilities?.continuation === true;
   const button = $('open-followup');
+  if (followupSourceId && followupSourceId !== run?.id) $('followup-form').hidden = true;
   button.hidden = !run || !!run.archived;
   button.disabled = !canContinue(run);
   $('followup-note').textContent = !run
@@ -2244,16 +2320,21 @@ function renderFollowup() {
   $('submit-followup').disabled = !canContinue(source);
   $('submit-followup').textContent = followupSubmitting
     ? '引き継いでいます…'
-    : '引き継いで依頼する';
+    : '送信内容を確認する';
   $('close-followup').disabled = followupSubmitting;
   $('followup-instruction').disabled = followupSubmitting;
   if (source) {
     const question = source.escalation?.status === 'awaiting_user' && questionText(source);
+    $('followup-form').querySelector('h3').textContent = question
+      ? runProjectLabel(source)
+      : '前の内容を引き継いで依頼';
     $('followup-source').textContent = question
-      ? `${progress(source)}　${question}\n対象　${runProjectLabel(source)}`
+      ? question
       : `引き継ぎ元：${source.instruction}\n対象：${source.workspace}`;
     document.querySelector('label[for="followup-instruction"]').textContent = question
-      ? '確認への回答'
+      ? progress(source) === '受付への確認依頼'
+        ? '確認結果（任意）'
+        : '確認への回答'
       : '修正・追加したいこと';
     $('followup-instruction').placeholder = question
       ? '上の質問への回答を入力してください'
@@ -2263,8 +2344,13 @@ function renderFollowup() {
     ? `引き継ぐ添付：${source.attachments.map(attachmentLabel).join(' ／ ')}`
     : '引き継ぐ添付：なし';
 }
-$('open-followup').addEventListener('click', () => {
+function openFollowup(inline) {
   if ($('open-followup').disabled) return;
+  if (inline) $('consultation-reply').append($('followup-form'));
+  else {
+    $('followup-note').after($('followup-form'));
+    experience.navigate('work');
+  }
   const run = selectedRun();
   if (!run) return;
   if (followupSourceId) followupDrafts.set(followupSourceId, $('followup-instruction').value);
@@ -2279,8 +2365,9 @@ $('open-followup').addEventListener('click', () => {
   $('followup-form').hidden = false;
   $('followup-message').textContent = '';
   renderFollowup();
+  if (inline) $('followup-form').scrollIntoView({ block: 'start' });
   $('followup-instruction').focus();
-});
+}
 $('close-followup').addEventListener('click', () => {
   $('followup-form').hidden = true;
 });
@@ -2332,12 +2419,14 @@ $('followup-form').addEventListener('submit', async (event) => {
     const source = runs().find((item) => item.id === sourceId);
     const review = text('section', null, 'request-review');
     review.id = 'followup-review';
+    const question = source?.escalation?.status === 'awaiting_user' && questionText(source);
+    review.append(text('h3', '送信前の確認'), text('strong', runProjectLabel(source)));
+    if (question) review.append(text('h4', '届いた質問'), text('p', question));
     review.append(
-      text('h3', '続きの依頼を送る前に確認'),
+      text('h4', question ? 'あなたの回答' : '今回の修正・追加'),
+      text('p', instruction, 'review-text'),
       text('h4', '元の入力'),
       text('p', source?.rootInstruction || source?.instruction),
-      text('h4', '今回の修正・追加'),
-      text('p', instruction),
       text(
         'p',
         `指揮官の起動指定：${followupSelection.commander?.model || 'GPT-6.3 Astra 固定'}${followupSelection.commander?.effort ? ` / ${followupSelection.commander.effort}` : ''}`,
@@ -2437,7 +2526,37 @@ const renderHandoffs = mountHandoffs($('handoffs'), {
   selectTask: (id) => experience?.selectTalkTask(id),
 });
 const refreshSuggestions = mountSuggestions(mutate);
-const machines = mountMachines(mutate);
+const board = mountProjectBoard({
+  mutate,
+  state: () => state,
+  connected: () => connected,
+  stopping: stoppingRuns,
+  openTask(task) {
+    if (!runs().some((r) => r.id === task.runId)) return;
+    showingCurrentTeam = false;
+    selectedRunId = task.runId;
+    selectedRoleId = task.roleId || 'commander';
+    render();
+    experience.navigate('work');
+    if (task.taskId)
+      requestAnimationFrame(() => {
+        const card = [...ui.detail.querySelectorAll('[data-task-id]')].find(
+          (el) => el.dataset.taskId === task.taskId,
+        );
+        card?.scrollIntoView({ block: 'center' });
+        card?.querySelector('summary')?.focus({ preventScroll: true });
+      });
+  },
+});
+const flow = mountFlow({
+  projects: () => projects,
+  stopping: stoppingRuns,
+  selected: selectedRun,
+  state: () => state,
+  connected: () => connected,
+  open: (target, runId) => petLinks.open({ target, runId }),
+});
+const machines = mountMachines(mutate, flow.machines);
 const refreshExpedition = mountExpedition({
   mutate,
   busy: () => !!(state.activeRunId || state.reviewQueue?.running || state.reviewQueue?.attention),
@@ -2532,14 +2651,15 @@ const openConfirmations = mountSettings({
 });
 experience = createExperience({
   pageChanged(page) {
-    machines.setVisible(page === 'office');
+    board.show(page);
+    flow.show(page);
+    machines.setVisible(page === 'office' || page === 'flow');
     if (page === 'expedition') void refreshExpedition();
-    if (page === 'office') {
-      renderHandoffs(selectedRun(), connected);
-      void refreshSuggestions();
-    }
+    if (page === 'handoffs') renderHandoffs(selectedRun(), connected);
+    if (page === 'office') void refreshSuggestions();
   },
   run: selectedRun,
+  answered: (run) => deskTarget(run, runs()).answered,
   roles: () => roleOrder.map(role),
   role,
   status: statusText,
@@ -2558,7 +2678,7 @@ experience = createExperience({
     $('followup-form').scrollIntoView({ block: 'start' });
   },
 });
-$('open-followup').addEventListener('click', () => experience.navigate('work'), { capture: true });
+$('open-followup').addEventListener('click', () => openFollowup(false));
 const petLinks = petNavigation({
   automation: openConfirmations,
   navigate: (page) => experience.navigate(page),

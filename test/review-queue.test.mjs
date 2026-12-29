@@ -1253,7 +1253,7 @@ test('review panel shows order, waiting reason, result, errors and last known st
 
 const MiB = 1024 ** 2;
 const withFree = (bytes) => ({ ...healthy, freeBytes: bytes, availableBytes: bytes });
-const atLimit = withFree(300 * MiB);
+const atLimit = { ...withFree(150 * MiB), totalBytes: 8 * GiB, swapFreeBytes: 512 * MiB };
 const peerHost = 'review-host';
 const samplePatch = 'diff --git a/file.txt b/file.txt\n+example\n';
 
@@ -1350,7 +1350,22 @@ test('peer review thresholds, invalid samples and unchanged local reserves', () 
   const time = Date.now();
   const issue = (patch, age = 0) => peerReviewLoadIssue({ ...atLimit, ...patch }, time - age, time);
   assert.equal(issue({ cpuPercent: 84.99, diskFreeBytes: GiB }, 14999), '');
-  assert.ok(issue(withFree(300 * MiB - 1)));
+  assert.ok(issue(withFree(150 * MiB - 1)));
+  for (const swapFreeBytes of [
+    512 * MiB - 1,
+    null,
+    undefined,
+    '536870912',
+    -1,
+    NaN,
+    Infinity,
+    512 * MiB + 0.5,
+  ]) {
+    assert.ok(issue({ ...withFree(300 * MiB - 1), swapFreeBytes }));
+    assert.equal(issue({ ...withFree(300 * MiB), swapFreeBytes }), '');
+  }
+  assert.ok(reviewLoadIssue(atLimit, time, false, time));
+  assert.ok(reviewLoadIssue({ ...withFree(511 * MiB), swapFreeBytes: GiB }, time, false, time));
   assert.ok(issue({}, 15000));
   assert.ok(issue({}, -1));
   for (const key of Object.keys(healthy)) {
@@ -1511,6 +1526,7 @@ test('peer review refuses fresh load changes before either launch without losing
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
   for (const peer of [
     withFree(300 * MiB - 1),
+    { ...withFree(150 * MiB - 1), swapFreeBytes: GiB },
     { ...healthy, swapOutPages: 1 },
     { ...healthy, pressure: 'warning' },
   ]) {
@@ -1523,7 +1539,7 @@ test('peer review refuses fresh load changes before either launch without losing
     deps.sample = async () => {
       if (++count === 1) return atLimit;
       if (index) t.mock.timers.tick(15000);
-      return index ? healthy : withFree(300 * MiB - 1);
+      return index ? healthy : { ...atLimit, swapFreeBytes: 512 * MiB - 1 };
     };
     await queue.tick();
     await turn();

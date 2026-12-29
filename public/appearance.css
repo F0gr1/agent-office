@@ -1,0 +1,63 @@
+/* Both the dashboard and the desktop letter use this same selector. */
+:root:not([data-appearance='engineer']) .engineer-only,
+:root[data-appearance='engineer'] .office-only {
+  display: none !important;
+}
+.appearance-switch {
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 20px;
+  background: var(--mint, #f2eade);
+  border: 1px solid var(--line, #e1d5c3);
+}
+.appearance-switch button {
+  border: 1px solid transparent;
+  border-radius: inherit;
+  background: transparent;
+  padding: 6px 12px;
+  font:
+    650 12px/1.35 system-ui,
+    sans-serif;
+  color: inherit;
+  white-space: nowrap;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+}
+.appearance-switch button:hover {
+  border-color: currentColor;
+}
+.appearance-switch button[aria-pressed='true'] {
+  background: #3b664d;
+  color: white;
+}
+.appearance-switch button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -4px;
+}
+.letter-appearance {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 7px 20px 0;
+  font-weight: 650;
+  font-size: 12px;
+}
+#appearance-feedback {
+  margin: 6px 16px;
+  font-size: 13px;
+}
+:root[data-appearance='engineer'] .appearance-switch {
+  background: var(--paper);
+  border-radius: 5px;
+  color: var(--muted);
+}
+:root[data-appearance='engineer'] .appearance-switch button {
+  border-radius: 3px;
+}
+:root[data-appearance='engineer'] .appearance-switch button[aria-pressed='true'] {
+  background: var(--key, var(--green));
+  color: var(--key-ink, #071d19);
+}

@@ -18,7 +18,10 @@
             ><span></span><span></span><span></span><span></span
           ></span>
           <span class="brand-copy"
-            ><strong>agent office</strong><small>AIチームの作業室</small></span
+            ><strong class="office-only">agent office</strong
+            ><small class="office-only">AIチームの作業室</small>
+            <strong class="engineer-only">agent_office</strong
+            ><small class="engineer-only">DEV CONSOLE</small></span
           >
         </a>
 
@@ -71,6 +74,14 @@
       <main id="office" class="main-content">
         <div class="topbar">
           <span>オフィス / 現在の状況</span>
+          <div class="appearance-switch" role="group" aria-label="表示スタイル">
+            <button type="button" data-appearance-choice="office" aria-pressed="true">
+              オフィス
+            </button>
+            <button type="button" data-appearance-choice="engineer" aria-pressed="false">
+              エンジニア
+            </button>
+          </div>
           <div class="topbar-right">
             <button id="theme-toggle" class="theme-toggle" type="button" aria-pressed="false">
               ☾ ダークモード: オフ
@@ -81,7 +92,164 @@
           </div>
         </div>
 
+        <p id="appearance-feedback" role="status" hidden>表示設定を保存できませんでした。</p>
         <p id="storage-warning" class="run-error" role="alert" hidden></p>
+        <section id="flow" data-page="flow" aria-labelledby="flow-title">
+          <div class="flow-heading">
+            <h1 id="flow-title">稼働状況と仕事の流れ</h1>
+            <a id="flow-site" target="_blank" rel="noopener noreferrer" hidden
+              >公開時点の図を開く ↗</a
+            >
+          </div>
+          <div class="flow-tabs" role="group" aria-label="表示する仕事">
+            <button type="button" data-flow="now" aria-pressed="true">現在の稼働</button>
+            <button type="button" data-flow="pr" aria-pressed="false">Slack の PR</button>
+            <button type="button" data-flow="ask" aria-pressed="false">新規質問</button>
+            <button type="button" data-flow="dev" aria-pressed="false">開発依頼</button>
+            <button type="button" data-flow="code" aria-pressed="false">コードで追う</button>
+          </div>
+          <label id="flow-test" hidden
+            >振り分けの例
+            <select id="flow-case">
+              <option value="default">通常の流れ</option>
+              <option value="peer">手元の負荷が高く、サブに余力がある</option>
+              <option value="wait">両方ともメモリ不足</option>
+              <option value="sleep">受付の Mac がスリープ中</option>
+            </select>
+          </label>
+          <section id="flow-questions" aria-labelledby="flow-questions-title" hidden></section>
+          <div id="flow-map"></div>
+          <div id="flow-jobs"></div>
+        </section>
+        <section id="project-board" data-page="projects" aria-labelledby="board-title">
+          <h1 id="board-title">案件・解説</h1>
+          <div class="board-filter">
+            <label
+              >プロジェクト
+              <select id="board-project"></select
+            ></label>
+            <div id="board-favorites"></div>
+          </div>
+          <div class="board-tabs" role="group" aria-label="表示する内容">
+            <button type="button" aria-pressed="true">タスク・担当</button>
+            <button type="button" aria-pressed="false">解説・履歴</button>
+          </div>
+          <section id="board-live" aria-label="案件の稼働状況">
+            <h2>AI社員の担当状況</h2>
+            <div id="board-crew"></div>
+            <div id="board-jobs"></div>
+          </section>
+          <section id="board-history" aria-label="保存済みの解説と履歴" hidden>
+            <form role="search">
+              <input
+                type="search"
+                aria-label="質問・回答の本文を検索"
+                maxlength="160"
+                placeholder="質問・回答の本文を検索"
+              />
+              <select aria-label="履歴の種類">
+                <option value="">すべての履歴</option>
+                <option value="question">質問・解説</option>
+                <option value="ordinary">作業依頼</option>
+              </select>
+              <button type="submit">検索</button>
+            </form>
+            <p role="status"></p>
+            <div id="board-records"></div>
+            <button type="button" id="board-more" hidden>続きを表示</button>
+          </section>
+          <dialog id="board-reader" aria-label="依頼と担当の回答">
+            <header><strong></strong><button type="button">閉じる</button></header>
+            <div class="reader-tools" role="group" aria-label="解説の表示" hidden></div>
+            <article></article>
+            <div class="reader-sources" hidden></div>
+          </dialog>
+          <dialog id="board-zoom" aria-label="画像の拡大表示"></dialog>
+        </section>
+        <section class="hero" aria-labelledby="hero-title">
+          <div class="hero-title-wrap">
+            <h1 id="hero-title">
+              <span class="office-only">オフィス</span
+              ><span class="engineer-only">稼働モニター</span>
+            </h1>
+            <p id="hero-intro" class="hero-intro office-only">
+              依頼の状況と担当の仕事を確認できます。
+            </p>
+          </div>
+          <a href="#projects" class="engineer-only">案件・解説 ↗</a>
+          <a href="#flow" class="office-only">稼働状況と流れ ↗</a>
+        </section>
+        <section id="command" aria-label="全案件の稼働状況" hidden>
+          <div class="instruments">
+            <div class="cortex-view engineer-only">
+              <div class="neural-map" aria-hidden="true"></div>
+              <h2></h2>
+              <p></p>
+            </div>
+          </div>
+          <div class="unit-counts">
+            <span>依頼実行中<b>—</b></span>
+            <span>開始待ち<b>—</b></span>
+            <button type="button" class="personal-count" disabled>あなたへの質問<b>—</b></button>
+            <button type="button" disabled>受付への確認<b>—</b></button>
+            <span>PR待機<b>—</b></span>
+          </div>
+          <details class="unit-routing engineer-only">
+            <summary>
+              <span class="unit-link"></span>
+              <span class="peer-free"></span>
+              <span>新規質問 <strong>状態未取得</strong></span>
+            </summary>
+            <p class="unit-reason"></p>
+            <p class="unit-sample"></p>
+          </details>
+        </section>
+
+        <div class="console-work" data-page="office">
+          <section class="experience-panel quick-intake office-only" aria-label="指揮官への受付">
+            <h2>指揮官に届ける</h2>
+            <form id="quick-form">
+              <label for="quick-kind">依頼の種類</label>
+              <select id="quick-kind">
+                <option value="ordinary">依頼</option>
+                <option value="question">質問（読み取り専用）</option>
+              </select>
+              <label for="quick-project">送信先プロジェクト</label>
+              <select id="quick-project"></select>
+              <label for="quick-workspace" id="quick-path-label">作業フォルダ</label>
+              <input id="quick-workspace" type="text" readonly required />
+              <label for="quick-text">目的・質問</label>
+              <textarea
+                id="quick-text"
+                rows="2"
+                maxlength="20000"
+                required
+                placeholder="何をしたいですか？"
+              ></textarea>
+              <button type="submit" class="primary-button">送信内容を確認</button>
+              <a href="#new-task">添付・詳細設定</a>
+            </form>
+          </section>
+          <section id="console-inbox" class="engineer-only" aria-labelledby="inbox-title">
+            <header>
+              <h2 id="inbox-title">質問・確認</h2>
+              <small></small>
+            </header>
+            <div id="pending-list"></div>
+          </section>
+          <section id="console-log" class="engineer-only">
+            <header>
+              <h2>実行ログ</h2>
+              <a href="#talk">チャットを開く ↗</a>
+            </header>
+            <div class="log-context">
+              <span id="console-project"></span><small id="console-run"></small>
+            </div>
+            <ol id="console-events"></ol>
+            <p class="log-empty">まだ実行の記録はありません。</p>
+          </section>
+          <div id="quick-answer" hidden></div>
+        </div>
         <details id="review-queue" data-page="office" hidden>
           <summary><strong id="review-counts" role="status"></strong></summary>
           <ol id="review-items" aria-label="PRレビューの受付順"></ol>
@@ -89,44 +257,6 @@
         <section id="times-panel" hidden aria-label="Slack投稿の確認" tabindex="-1">
           <div id="times-list"></div>
           <div id="times-feedback" role="status"></div>
-        </section>
-        <section class="hero" aria-labelledby="hero-title">
-          <div class="hero-title-wrap">
-            <h1 id="hero-title">オフィス</h1>
-            <p id="hero-intro" class="hero-intro">依頼の状況と担当の仕事を確認できます。</p>
-          </div>
-          <div class="hero-stamp" aria-hidden="true">
-            <span>OPEN<br />FOR<br />IDEAS</span><span class="stamp-star">✦</span>
-          </div>
-        </section>
-
-        <section
-          class="experience-panel quick-intake"
-          data-page="office"
-          aria-label="指揮官への受付"
-        >
-          <form id="quick-form">
-            <label for="quick-kind">指揮官に届ける</label>
-            <select id="quick-kind">
-              <option value="ordinary">依頼</option>
-              <option value="question">質問（読み取り専用）</option>
-            </select>
-            <label for="quick-project">送信先プロジェクト</label>
-            <select id="quick-project"></select>
-            <label for="quick-workspace" id="quick-path-label">作業フォルダ</label>
-            <input id="quick-workspace" type="text" readonly required />
-            <label for="quick-text">目的・質問</label>
-            <textarea
-              id="quick-text"
-              rows="2"
-              maxlength="20000"
-              required
-              placeholder="何をしたいですか？"
-            ></textarea>
-            <button type="submit" class="primary-button">送信内容を確認</button>
-            <a href="#new-task">添付・詳細設定</a>
-          </form>
-          <div id="quick-answer" hidden></div>
         </section>
         <section
           id="machines"
@@ -197,7 +327,7 @@
                       data-machine="peer"
                       >サブ</bdi
                     >に送ることがあります。質問と回答は<bdi data-machine="local">メイン</bdi
-                    >の「トーク・履歴」に残ります。会話の続き、添付・履歴・追加条件付きの質問、編集は<bdi
+                    >の「チャット」に残ります。会話の続き、添付・履歴・追加条件付きの質問、編集は<bdi
                       data-machine="local"
                       >メイン</bdi
                     >で処理します。
@@ -301,10 +431,6 @@
           <p id="floor-live-status" class="floor-live-status" role="status" aria-live="polite">
             接続を確認しています。
           </p>
-          <section class="handoffs-panel" aria-labelledby="handoff-title">
-            <h3 id="handoff-title">最近の受け渡し</h3>
-            <div id="handoffs"></div>
-          </section>
           <section aria-label="担当のデスク">
             <div class="office-floor" aria-label="9人のエージェントの作業状況">
               <div class="floor-grid" aria-hidden="true"></div>
@@ -330,11 +456,28 @@
         </section>
 
         <section
+          class="handoffs-panel experience-panel"
+          data-page="handoffs"
+          aria-labelledby="handoff-title"
+        >
+          <p id="handoff-project" class="eyebrow small"></p>
+          <h1 id="handoff-title">最近の受け渡し</h1>
+          <p>選択中の依頼で、担当者同士が受け渡した指示と成果を最新5件まで表示します。</p>
+          <div id="handoffs"></div>
+        </section>
+
+        <label id="attention-list" data-page="consultation" hidden
+          >依頼ごとの確認・報告
+          <select id="attention-run"></select>
+        </label>
+        <section
           id="ceo-consultation"
           class="ceo-consultation"
-          aria-label="社長室の相談"
+          aria-label="確認事項"
           hidden
         ></section>
+
+        <div id="consultation-reply" data-page="consultation"></div>
 
         <section id="new-task" class="new-task-section" aria-labelledby="new-task-title">
           <div class="task-heading">
